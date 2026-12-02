@@ -23,7 +23,7 @@ export interface InitializedEnv extends Env {
 }
 
 export const DEFAULT_ACCOUNT = "1";
-export const DEFAULT_API_URL = "https://fizzy.puffin.studio";
+export const DEFAULT_API_URL = "https://fizzyx.puffinstudio.cn";
 
 export const makeEnv = Effect.gen(function* () {
   const configRepo = yield* ConfigRepo;

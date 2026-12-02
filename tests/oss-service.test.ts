@@ -49,7 +49,7 @@ test("DEFAULT_OSS_ENV is 'default'", () => {
 test("ossStoreCredentials writes to provided credential store", async () => {
   const stored: { service?: string; account?: string; credential?: string } = {};
   const fallbackConfig: ProjectConfig = {
-    apiUrl: "https://fizzy.puffin.studio",
+    apiUrl: "https://fizzyx.puffinstudio.cn",
     account: "1",
     configPath: `${process.cwd()}/${".fizzyx.yaml"}`,
     rootDir: process.cwd(),
@@ -96,7 +96,7 @@ test("ossStoreCredentials writes to provided credential store", async () => {
 test("ossSetup stores credentials via provided credential store", async () => {
   const stored: { service?: string; account?: string; credential?: string } = {};
   const fallbackConfig: ProjectConfig = {
-    apiUrl: "https://fizzy.puffin.studio",
+    apiUrl: "https://fizzyx.puffinstudio.cn",
     account: "1",
     configPath: `${process.cwd()}/${".fizzyx.yaml"}`,
     rootDir: process.cwd(),
