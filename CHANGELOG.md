@@ -1,5 +1,11 @@
 # @puffinstudio/fizzyx
 
+## 1.6.1
+
+### Patch Changes
+
+- [#10](https://github.com/PuffinStudio/fizzyx/pull/10) [`0bfa21e`](https://github.com/PuffinStudio/fizzyx/commit/0bfa21e19cd7e589ad497310439bf607c8dc1303) Thanks [@ryuhzk](https://github.com/ryuhzk)! - Use the domestic Fizzy service at https://fizzyx.puffinstudio.cn for default API endpoints and workspace initialization.
+
 ## 1.6.0
 
 ### Minor Changes
