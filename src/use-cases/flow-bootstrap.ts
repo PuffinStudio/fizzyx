@@ -77,7 +77,7 @@ export const loadConfigOrDefaults = (
 
     return (
       config || {
-        apiUrl: "https://fizzy.puffin.studio",
+        apiUrl: "https://fizzyx.puffinstudio.cn",
         account: "1",
         configPath: `${process.cwd()}/${CONFIG_FILE}`,
         rootDir: process.cwd(),

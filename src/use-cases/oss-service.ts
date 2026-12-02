@@ -116,7 +116,7 @@ export const ossStoreCredentials = (
       .loadProjectConfigOptional()
       .pipe(Effect.catch(() => Effect.succeed(undefined)));
     const projectConfig: ProjectConfig = config || {
-      apiUrl: "https://fizzy.puffin.studio",
+      apiUrl: "https://fizzyx.puffinstudio.cn",
       account: "1",
       configPath: `${process.cwd()}/${CONFIG_FILE}`,
       rootDir: process.cwd(),
@@ -146,7 +146,7 @@ export const ossSetup = (
       .pipe(Effect.catch(() => Effect.succeed(undefined)));
 
     const projectConfig: ProjectConfig = config || {
-      apiUrl: "https://fizzy.puffin.studio",
+      apiUrl: "https://fizzyx.puffinstudio.cn",
       account: "1",
       configPath: `${process.cwd()}/${CONFIG_FILE}`,
       rootDir: process.cwd(),

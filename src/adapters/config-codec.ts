@@ -29,7 +29,7 @@ import type {
 import type { OssSetupInput, SetupProjectConfigInput } from "../ports/config-repository";
 
 export const DEFAULT_ACCOUNT = "1";
-export const DEFAULT_API_URL = "https://fizzy.puffin.studio";
+export const DEFAULT_API_URL = "https://fizzyx.puffinstudio.cn";
 const DEFAULT_WIP_LIMIT = 20;
 const DEFAULT_CACHE_TTL_SECONDS = 900;
 

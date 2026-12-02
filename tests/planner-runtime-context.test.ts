@@ -68,7 +68,7 @@ test("planner context supports a global board when no project config exists", as
 
   expect(result.config.board).toBe("global-board");
   expect(result.config.account).toBe("1");
-  expect(result.config.apiUrl).toBe("https://fizzy.puffin.studio");
+  expect(result.config.apiUrl).toBe("https://fizzyx.puffinstudio.cn");
 });
 
 test("planner config uses default account with the live config repo outside a project", async () => {
