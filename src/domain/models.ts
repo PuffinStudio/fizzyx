@@ -166,7 +166,7 @@ export interface Comment {
   id?: string;
   created_at?: string;
   creator?: { name?: string };
-  body?: { plain_text?: string };
+  body?: { plain_text?: string; html?: string };
 }
 
 export interface Card {

@@ -3,6 +3,14 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { basename, extname, isAbsolute, relative, resolve } from "node:path";
 import { ApiError, ValidationError } from "../domain/errors";
+import {
+  ATTACHMENT_SCHEME,
+  attribute,
+  escapeAttribute,
+  resolveAttachmentReferences,
+  unwrapAttachmentParagraphs,
+  type ResolveOptions,
+} from "./attachments";
 
 export interface ImageFile {
   filename: string;
@@ -10,7 +18,7 @@ export interface ImageFile {
   bytes: Uint8Array;
 }
 
-export interface RichTextOptions {
+export interface RichTextOptions extends ResolveOptions {
   /** Directory that relative image paths resolve against, and that images must stay inside. */
   baseDir: string;
   /** Lets images come from anywhere, not just `baseDir` (explicit opt-in). */
@@ -80,22 +88,6 @@ const applyHighlights = (html: string): string => {
     });
   }
   return output.join("");
-};
-
-const decodeEntities = (value: string): string =>
-  value
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
-
-const escapeAttribute = (value: string): string =>
-  value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-const attribute = (tag: string, name: string): string | undefined => {
-  const value = tag.match(new RegExp(`\\s${name}="([^"]*)"`))?.[1];
-  return value === undefined ? undefined : decodeEntities(value);
 };
 
 const sniffImageType = (bytes: Uint8Array): string | undefined => {
@@ -217,31 +209,34 @@ const embedLocalImages = (html: string, options: RichTextOptions) =>
       sgids.set(path, sgid);
     }
 
-    const embedded = html.replace(IMG, (tag) => {
+    return html.replace(IMG, (tag) => {
       const src = attribute(tag, "src");
       if (!src || isRemote(src)) return tag;
       const path = localPath(src, options.baseDir);
       return attachmentTag(sgids.get(path)!, files.get(path)!, attribute(tag, "alt") ?? "");
     });
-    // Fizzy stores attachments as blocks; a paragraph holding only images is unwrapped.
-    return embedded.replace(
-      /<p>((?:\s*<action-text-attachment\b[^>]*><\/action-text-attachment>)+)\s*<\/p>/g,
-      (_, attachments: string) => attachments.trim(),
-    );
   });
 
-/** Applies `==highlight==` markup and uploads local images in rendered Markdown HTML. */
+/**
+ * Turns rendered Markdown HTML into what Fizzy stores: attachment references become the
+ * attachments they name, `==highlight==` markup is applied, local images are uploaded.
+ * References are checked first, so a refused edit uploads nothing.
+ */
 export const renderRichText = (
   html: string,
   options: RichTextOptions,
 ): Effect.Effect<string, ValidationError | ApiError> =>
   Effect.try({
-    try: () => applyHighlights(html),
+    try: () => applyHighlights(resolveAttachmentReferences(html, options)),
     catch: (error) =>
       error instanceof ValidationError ? error : new ValidationError({ message: String(error) }),
-  }).pipe(Effect.flatMap((highlighted) => embedLocalImages(highlighted, options)));
+  }).pipe(
+    Effect.flatMap((highlighted) => embedLocalImages(highlighted, options)),
+    Effect.map(unwrapAttachmentParagraphs),
+  );
 
-/** True when Markdown uses image or highlight syntax that needs rendering. */
+/** True when Markdown uses image, attachment or highlight syntax that needs rendering. */
 export const hasRichMarkdown = (markdown: string): boolean =>
   /!\[[^\]\n]*\]\([^)\s]+/.test(markdown) ||
+  markdown.includes(`](${ATTACHMENT_SCHEME}`) ||
   /(?<![\w=])==(?=\S)[^=\n]*?\S==(?![\w=])/.test(markdown);

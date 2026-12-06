@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { ValidationError } from "../domain/errors";
 import type { BoardCache, Step } from "../domain/models";
-import type { InitializedEnv } from "./flow-env";
+import type { Env, InitializedEnv } from "./flow-env";
 import { planStepsFromDescription } from "./flow-card-content";
 import { buildBoardUsers } from "./flow-user-resolution";
 
@@ -76,4 +76,57 @@ export const stepsFromDescription = (env: InitializedEnv, number: number) =>
       env.api.createStep(number, step.content, step.completed),
     );
     return steps;
+  });
+
+const requireStepText = (text: string) => {
+  const content = text.trim();
+  return content
+    ? Effect.succeed(content)
+    : Effect.fail(new ValidationError({ message: "Step text is required" }));
+};
+
+const stepAt = (env: Env, number: number, index: number) =>
+  Effect.gen(function* () {
+    const steps = (yield* env.api.showCard(number)).steps ?? [];
+    const step = steps[index - 1];
+    if (!Number.isInteger(index) || !step) {
+      return yield* new ValidationError({
+        message: `Step #${index} is out of range. Card #${number} has ${steps.length} step(s).`,
+      });
+    }
+    if (!step.id) {
+      return yield* new ValidationError({
+        message: `Step #${index} has no id and cannot be changed remotely.`,
+      });
+    }
+    return { steps, step: { ...step, id: step.id } };
+  });
+
+// These touch only the card's step list. The description, with its attachments, is
+// never read back or rewritten, which is what makes them safe for a one-step change.
+
+/** Appends an open step to a card. */
+export const addStep = (env: Env, number: number, text: string) =>
+  Effect.gen(function* () {
+    const content = yield* requireStepText(text);
+    const existing = (yield* env.api.showCard(number)).steps ?? [];
+    yield* env.api.createStep(number, content, false);
+    return { number, index: existing.length + 1, content };
+  });
+
+/** Deletes the step at a 1-based position. */
+export const removeStep = (env: Env, number: number, index: number) =>
+  Effect.gen(function* () {
+    const { step } = yield* stepAt(env, number, index);
+    yield* env.api.deleteStep(number, step.id);
+    return { number, index, content: step.content };
+  });
+
+/** Rewords the step at a 1-based position; its tick is left as it is. */
+export const renameStep = (env: Env, number: number, index: number, text: string) =>
+  Effect.gen(function* () {
+    const content = yield* requireStepText(text);
+    const { step } = yield* stepAt(env, number, index);
+    if (step.content !== content) yield* env.api.updateStep(number, step.id, { content });
+    return { number, index, content, previous: step.content };
   });

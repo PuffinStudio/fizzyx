@@ -1,4 +1,5 @@
 import type { Card } from "../domain/models";
+import { hasAttachments, maskAttachments } from "./attachments";
 import { hasRichMarkdown } from "./rich-text";
 
 export interface ParsedTemplateDescription {
@@ -136,9 +137,50 @@ const parseTemplateTags = (value: string): ReadonlyArray<string> => {
 
 type DescriptionSections = Record<string, string[]>;
 
-export const markdownishText = (value: string): string =>
+const PRE_BLOCK = /<pre\b([^>]*)>([\s\S]*?)<\/pre>/gi;
+
+// A code block keeps its lines and indentation as a fenced block. Flattened to plain
+// text, a line starting with `-` or `#` would come back as a list or a heading.
+const maskCodeBlocks = (html: string): { html: string; restore: (text: string) => string } => {
+  const blocks: string[] = [];
+  const masked = html.replace(PRE_BLOCK, (_, attributes: string, inner: string) => {
+    const language =
+      /\blanguage-([\w+#.-]+)/.exec(inner.match(/^\s*<code\b[^>]*>/i)?.[0] ?? "")?.[1] ??
+      /\bdata-language="([\w+#.-]+)"/.exec(attributes)?.[1] ??
+      "";
+    const code = decodeTextEntities(
+      inner
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<[^>]*>/g, "")
+        .replace(/\n$/, ""),
+    );
+    const fence = "`".repeat(
+      Math.max(3, ...(code.match(/`+/g) ?? []).map((run) => run.length + 1)),
+    );
+    blocks.push(`${fence}${language}\n${code}\n${fence}`);
+    return `\nC${blocks.length - 1}\n`;
+  });
+  return {
+    html: masked,
+    restore: (text) =>
+      text.replace(/[ \t]*C(\d+)[ \t]*/g, (_, index: string) => blocks[Number(index)]!),
+  };
+};
+
+/**
+ * Rich-text HTML as Markdown that `flow edit --desc` accepts back: attachments come out
+ * as `fizzy-attachment:` references and code blocks as fenced blocks.
+ */
+export const markdownishText = (value: string): string => {
+  const code = maskCodeBlocks(value);
+  const attachments = maskAttachments(code.html);
+  return code.restore(attachments.restore(plainMarkdownText(attachments.html)));
+};
+
+const plainMarkdownText = (value: string): string =>
   decodeTextEntities(
     value
+      .replace(/<\/li>\s+(?=<li\b)/gi, "</li>")
       .replace(
         /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi,
         (_, text: string) => `\n## ${stripTaskListHtmlText(text).trim()}\n`,
@@ -418,6 +460,54 @@ const renderFizzyDescription = (frontmatter: string, body: string): string => {
   return `<!--\n${frontmatter}\n-->\n${html}`;
 };
 
+export interface StepSyncPlan {
+  updates: StepUpdatePlan[];
+  creates: FlowContentStep[];
+  deletes: string[];
+}
+
+/**
+ * Brings a card's steps in line with a draft's `## Steps` list. A step is recognised by
+ * its text, not its position, so removing or inserting one never moves a tick onto a
+ * different step. A matched step stays ticked even when the draft shows it open (drafts
+ * go stale; `flow show --uncheck` is how a step is reopened); `[x]` in the draft ticks it.
+ * Steps left unmatched on both sides are paired in order as renames and take the draft's
+ * state, the rest are created or deleted.
+ */
+export const planStepSync = (
+  existing: ReadonlyArray<{ id?: string; content: string; completed?: boolean }>,
+  wanted: ReadonlyArray<FlowContentStep>,
+): StepSyncPlan => {
+  const plan: StepSyncPlan = { updates: [], creates: [], deletes: [] };
+  const free = existing.map((step) => ({ step, key: normalizeStepContent(step.content) }));
+  const unmatched: FlowContentStep[] = [];
+  for (const next of wanted) {
+    const index = free.findIndex((candidate) => candidate.key === next.content);
+    if (index === -1) {
+      unmatched.push(next);
+      continue;
+    }
+    const [{ step }] = free.splice(index, 1) as [(typeof free)[number]];
+    if (step.id && next.completed && !step.completed) {
+      plan.updates.push({ stepId: step.id, input: { completed: true } });
+    }
+  }
+  const renamable = free.map(({ step }) => step).filter((step) => step.id);
+  unmatched.forEach((next, index) => {
+    const step = renamable[index];
+    if (!step) {
+      plan.creates.push(next);
+      return;
+    }
+    plan.updates.push({
+      stepId: step.id!,
+      input: { content: next.content, completed: next.completed },
+    });
+  });
+  plan.deletes = renamable.slice(unmatched.length).map((step) => step.id!);
+  return plan;
+};
+
 export const planStepsFromDescription = (
   card: Pick<Card, "description" | "descriptionHtml" | "steps">,
 ): FlowContentStep[] => {
@@ -440,9 +530,12 @@ export const planStandardizeCardContent = (card: Card): StandardizeCardContentPl
   const nextMarkdown = buildStandardDescription(card, sections);
   const nextDescription = convertDescription(nextMarkdown);
   const currentDescription = card.descriptionHtml || card.description || "";
+  // Standardizing rebuilds the description from a few known sections. A description that
+  // holds attachments is left as it is: rebuilding it would drop them.
   const descriptionUpdated =
+    !hasAttachments(currentDescription) &&
     normalizeComparableDescription(nextDescription) !==
-    normalizeComparableDescription(currentDescription);
+      normalizeComparableDescription(currentDescription);
 
   const existingSteps = card.steps || [];
   const existingByContent = new Map<

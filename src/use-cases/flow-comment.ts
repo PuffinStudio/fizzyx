@@ -1,8 +1,11 @@
+import { ATTACHMENT_SCHEME } from "./attachments";
+
 export type StandardizedCommentKind = "done" | "blocked" | "unblocked" | "handoff" | "note";
 
 const escapeHtml = (value: string): string =>
   value
-    .replace(/&/g, "&amp;")
+    // An entity the author wrote stays one entity; Markdown shows it as its character.
+    .replace(/&(?!(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);)/gi, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
@@ -38,6 +41,7 @@ const safeMarkdownUrl = (value: string): boolean => {
     normalized.startsWith("https://") ||
     normalized.startsWith("http://") ||
     normalized.startsWith("mailto:") ||
+    normalized.startsWith(ATTACHMENT_SCHEME) ||
     normalized.startsWith("/") ||
     normalized.startsWith("#") ||
     !normalized.match(/^[a-z][a-z0-9+.-]*:/)

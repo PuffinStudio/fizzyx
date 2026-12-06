@@ -1433,6 +1433,7 @@ test("buildStandardizedCommentBody preserves markdown paragraphs, lists, and inl
 test("editComment updates an existing comment with the standardized safe body", async () => {
   const api = defaultApi();
   const calls: string[] = [];
+  api.listComments = () => Effect.succeed([{ id: "comment-1", body: { html: "<p>old</p>" } }]);
   api.updateComment = (number, commentId, body) => {
     calls.push(`${number}:${commentId}:${body}`);
     return Effect.succeed(undefined);
