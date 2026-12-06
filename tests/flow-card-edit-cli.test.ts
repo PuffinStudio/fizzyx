@@ -50,6 +50,9 @@ test("--json prints one JSON document and no progress line on either stream", as
     ["flow", "work", "--json"],
     ["flow", "edit", "7", "--draft", "--json"],
     ["flow", "step", "add", "7", "Ship", "--json"],
+    ["flow", "columns", "--json"],
+    ["flow", "comment", "7", "noted", "--json"],
+    ["flow", "doctor", "--json"],
   ];
 
   for (const args of commands) {

@@ -88,14 +88,19 @@ const escapeMarkdownText = (value: string): string =>
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;");
 
+// A remote image has no record to point at; its URL is the whole of it.
+const remoteImageUrl = (attachment: Attachment): string | undefined => {
+  const url = attribute(attachment.openTag, "url");
+  return url && isImage(attachment) && /^https?:\/\/[^\s()]+$/.test(url) ? url : undefined;
+};
+
 const attachmentMarkdown = (attachment: Attachment): string => {
   const text = escapeMarkdownText(attachment.text);
   if (attachment.sgid) {
     return `${isImage(attachment) ? "!" : ""}[${text}](${ATTACHMENT_SCHEME}${attachment.sgid})`;
   }
-  // A remote image has no record to point at; its URL is the whole of it.
-  const url = attribute(attachment.openTag, "url");
-  return url && isImage(attachment) ? `![${text}](${url})` : text;
+  const url = remoteImageUrl(attachment);
+  return url ? `![${text}](${url})` : text;
 };
 
 /**
@@ -156,12 +161,25 @@ export const resolveAttachmentReferences = (html: string, options: ResolveOption
   const existing =
     options.existingHtml === undefined ? undefined : parseAttachments(options.existingHtml);
   const bySgid = new Map<string, Attachment>();
+  // A remote image has no sgid; it is printed as `![caption](url)` and recognised by
+  // that URL on the way back.
+  const byUrl = new Map<string, Attachment>();
   for (const attachment of existing ?? []) {
+    const url = attachment.sgid ? undefined : remoteImageUrl(attachment);
     if (attachment.sgid && !bySgid.has(attachment.sgid)) bySgid.set(attachment.sgid, attachment);
+    if (url && !byUrl.has(url)) byUrl.set(url, attachment);
   }
   const subject = options.subject ?? "the remote text";
   const problems: string[] = [];
-  const used = new Set<string>();
+  const used = new Set<Attachment>();
+
+  // Text left as the CLI printed it means "unchanged", so a file name shown in place of
+  // a missing caption is not written back as a caption.
+  const stored = (known: Attachment, text: string | undefined): string => {
+    used.add(known);
+    const unchanged = text === undefined || text === known.text;
+    return `${unchanged ? known.openTag : withCaption(known.openTag, text)}</action-text-attachment>`;
+  };
 
   const element = (target: string, text: string | undefined): string => {
     const sgid = target.slice(ATTACHMENT_SCHEME.length);
@@ -176,21 +194,18 @@ export const resolveAttachmentReferences = (html: string, options: ResolveOption
       );
       return "";
     }
-    used.add(sgid);
-    if (!known) {
-      // Nothing to copy from: Fizzy fills in type, name and size from the record itself.
-      return `<action-text-attachment sgid="${escapeAttribute(sgid)}"${text ? ` caption="${escapeAttribute(text)}"` : ""}></action-text-attachment>`;
-    }
-    // Text left as the CLI printed it means "unchanged", so a file name shown in place
-    // of a missing caption is not written back as a caption.
-    const unchanged = text === undefined || text === known.text;
-    return `${unchanged ? known.openTag : withCaption(known.openTag, text)}</action-text-attachment>`;
+    if (known) return stored(known, text);
+    // Nothing to copy from: Fizzy fills in type, name and size from the record itself.
+    return `<action-text-attachment sgid="${escapeAttribute(sgid)}"${text ? ` caption="${escapeAttribute(text)}"` : ""}></action-text-attachment>`;
   };
 
   const resolved = html
     .replace(REFERENCE_IMG, (tag) => {
       const src = attribute(tag, "src");
-      return src?.startsWith(ATTACHMENT_SCHEME) ? element(src, attribute(tag, "alt") ?? "") : tag;
+      const alt = attribute(tag, "alt") ?? "";
+      if (src?.startsWith(ATTACHMENT_SCHEME)) return element(src, alt);
+      const remote = src ? byUrl.get(src) : undefined;
+      return remote ? stored(remote, alt) : tag;
     })
     .replace(REFERENCE_LINK, (whole, inner: string) => {
       const href = attribute(whole.slice(0, whole.indexOf(">") + 1), "href");
@@ -217,7 +232,15 @@ export const resolveAttachmentReferences = (html: string, options: ResolveOption
     });
   }
 
-  const dropped = [...bySgid.values()].filter((attachment) => !used.has(attachment.sgid!));
+  // An attachment with neither an sgid nor an image URL cannot be referenced at all, so
+  // it always counts as dropped: the edit needs the flag, and says what it would lose.
+  const dropped = (existing ?? []).filter((attachment) => {
+    const first = attachment.sgid
+      ? bySgid.get(attachment.sgid)
+      : byUrl.get(remoteImageUrl(attachment) ?? "");
+    // A repeat of an attachment already listed is reported once, through the first.
+    return first === undefined || (first === attachment && !used.has(first));
+  });
   if (dropped.length > 0 && !options.dropAttachments) {
     throw new ValidationError({
       message: [

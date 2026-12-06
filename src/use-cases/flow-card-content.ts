@@ -89,7 +89,13 @@ export const parseTemplateDescription = (description: string): ParsedTemplateDes
       continue;
     }
 
-    if (section !== "card" && /^##\s+/.test(line)) {
+    // The tag list ends at the next heading, or at the first line that is not a tag: an
+    // edit draft puts the description right after `## Tags`, and a description that
+    // starts with a paragraph must not be swallowed as tags.
+    if (
+      (section !== "card" && /^##\s+/.test(line)) ||
+      (section === "tags" && line.trim() !== "" && parseTemplateTags(line).length === 0)
+    ) {
       section = "card";
     }
 

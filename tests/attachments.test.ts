@@ -200,6 +200,36 @@ test("a cut-off, unknown or broken reference fails the edit instead of being wri
   }
 });
 
+test("attachments without an sgid are kept by URL, or refused when nothing can refer to them", async () => {
+  const remoteOpen =
+    '<action-text-attachment content-type="image/png" url="https://cdn.example/a.png?x=1&amp;y=2" caption="外链图">';
+  const opaqueOpen = '<action-text-attachment content-type="application/x-widget">';
+  const remote = `<p>说明</p>${remoteOpen}<figure><img src="https://cdn.example/a.png?x=1&amp;y=2"></figure></action-text-attachment>`;
+
+  const kept = cardApi(remote);
+  const markdown = markdownishText(remote);
+  expect(markdown).toContain("![外链图](https://cdn.example/a.png?x=1&y=2)");
+  await Effect.runPromise(edit(kept.env, 42, { description: draft(markdown) }));
+  expect(kept.descriptions).toEqual([`<p>说明</p>\n${remoteOpen}</action-text-attachment>`]);
+
+  const lost = cardApi(remote);
+  const error = await Effect.runPromise(
+    Effect.flip(edit(lost.env, 42, { description: draft("说明") })),
+  );
+  expect((error as ValidationError).message).toContain("外链图");
+  expect(lost.descriptions).toEqual([]);
+
+  const opaque = cardApi(`<p>说明</p>${opaqueOpen}<span>Widget 7</span></action-text-attachment>`);
+  const body = draft(
+    markdownishText(`<p>说明</p>${opaqueOpen}<span>Widget 7</span></action-text-attachment>`),
+  );
+  const refused = await Effect.runPromise(Effect.flip(edit(opaque.env, 42, { description: body })));
+  expect((refused as ValidationError).message).toContain("Widget 7");
+  expect(opaque.descriptions).toEqual([]);
+  await Effect.runPromise(edit(opaque.env, 42, { description: body, dropAttachments: true }));
+  expect(opaque.descriptions).toHaveLength(1);
+});
+
 test("a reference shown inside a code block is documentation, not an attachment", async () => {
   const markdown = `${markdownishText(descriptionHtml)}\n\n\`\`\`\n![x](fizzy-attachment:abc)\n\`\`\``;
   const { env, descriptions } = cardApi();
