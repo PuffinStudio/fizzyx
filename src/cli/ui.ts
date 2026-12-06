@@ -46,5 +46,7 @@ export const logKv = (key: string, value: string | number) => Console.log(ui.kv(
 
 export const logEmptyLine = () => Console.log("");
 
+// With --json the output is for a program, and callers often merge stderr into the pipe
+// they parse (`2>&1 | jq`), so no progress line is written anywhere.
 export const withSpinner = <A, E, R>(message: string, effect: Effect.Effect<A, E, R>) =>
-  withSpinnerOriginal(message, effect, { showStatusLine: true });
+  withSpinnerOriginal(message, effect, { showStatusLine: !process.argv.includes("--json") });
