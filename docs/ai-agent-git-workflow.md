@@ -713,7 +713,10 @@ They should integrate without depending on each other:
 - `flow create` creates an unassigned card by default. Assignment is explicit with
   `flow create "<title>" --assign <user> --desc <draft>` or `flow assign <card> <user>`.
 - `flow edit <card> --desc <draft>` uses the same standard draft contract as create and
-  synchronizes the card description, metadata tags, and Fizzy steps.
+  synchronizes the card description, metadata tags, and Fizzy steps. Attachments appear in
+  the draft as `fizzy-attachment:` reference lines; an edit that leaves one out is refused
+  unless `--drop-attachments` is passed. `flow step add|rename|remove` changes one step
+  without rewriting the description.
 - `flow repair` is reserved for normalizing legacy or malformed cards, not routine editing.
 - `flow` may call `dev` for Git-safe task starts and completions.
 - `dev` may read card metadata for branch names and summaries when a card is provided.

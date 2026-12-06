@@ -31,8 +31,14 @@ commands take `--agent` for `key: value` lines.
 
 Other moves: `flow comment <card> "<note>"` (or `--body-file -`), `flow block <card>
 "<reason>"` / `flow unblock`, `flow move <card> <column>` on boards with custom columns
-(`flow columns` lists them), `flow edit <card> --desc <file>` to replace a description
-(a card that has steps must keep its `## Steps` list).
+(`flow columns` lists them), `flow step add <card> "<text>"` / `flow step rename <card> <n>
+"<text>"` / `flow step remove <card> <n>` to change the checklist.
+
+Rewriting a description: `flow edit <card> --draft` prints a draft path; edit that file and
+apply it with `flow edit <card> --desc <file>`. Keep its `## Steps` list and every
+`fizzy-attachment:` line — each one is an image or file on the card, and an edit that leaves
+one out is refused. Never rebuild a description from memory or from `flow show` text when
+a step command or a draft edit will do.
 
 ## Sub-agent
 
