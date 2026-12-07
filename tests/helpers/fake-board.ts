@@ -10,6 +10,8 @@ export interface FakeBoard {
   comments: Array<{ card: number; body: string }>;
   closed: number[];
   patchedSteps: string[];
+  /** Every write the CLI made to a card or its steps, in order. */
+  writes: Array<{ method: string; path: string; body: unknown }>;
   run: (
     args: string[],
     options?: { cwd?: string; env?: Record<string, string> },
@@ -23,6 +25,8 @@ export interface FakeBoard {
  */
 export const startFakeBoard = (input: {
   cards: ReadonlyArray<FakeCard>;
+  /** Comments per card number, as the API returns them. */
+  comments?: Record<number, ReadonlyArray<unknown>>;
   flowYaml?: string;
 }): FakeBoard => {
   const root = mkdtempSync(join(tmpdir(), "fizzyx-board-"));
@@ -36,6 +40,7 @@ export const startFakeBoard = (input: {
   const comments: FakeBoard["comments"] = [];
   const closed: number[] = [];
   const patchedSteps: string[] = [];
+  const writes: FakeBoard["writes"] = [];
 
   const api = Bun.serve({
     port: 0,
@@ -61,10 +66,18 @@ export const startFakeBoard = (input: {
         const card = input.cards.find((item) => item.number === Number(cardMatch[1]));
         return card ? Response.json(card) : new Response("not found", { status: 404 });
       }
-      const sub = path.match(/^\/1\/cards\/(\d+)\/(comments\.json|closure\.json|steps\/.+)$/);
+      if (cardMatch && req.method === "PATCH") {
+        writes.push({ method: "PATCH", path, body: await req.json() });
+        return Response.json({});
+      }
+      const sub = path.match(
+        /^\/1\/cards\/(\d+)\/(comments\.json|closure\.json|steps(?:\.json|\/.+))$/,
+      );
       if (sub) {
         const number = Number(sub[1]);
-        if (sub[2] === "comments.json" && req.method === "GET") return Response.json([]);
+        if (sub[2] === "comments.json" && req.method === "GET") {
+          return Response.json(input.comments?.[number] ?? []);
+        }
         if (sub[2] === "comments.json" && req.method === "POST") {
           comments.push({ card: number, body: String((await req.json()).body ?? "") });
           return Response.json({});
@@ -75,6 +88,12 @@ export const startFakeBoard = (input: {
         }
         if (req.method === "PATCH") {
           patchedSteps.push(path);
+          writes.push({ method: "PATCH", path, body: await req.json() });
+          return Response.json({});
+        }
+        if (sub[2]!.startsWith("steps") && (req.method === "POST" || req.method === "DELETE")) {
+          const body = req.method === "POST" ? await req.json() : undefined;
+          writes.push({ method: req.method, path, body });
           return Response.json({});
         }
       }
@@ -94,10 +113,16 @@ export const startFakeBoard = (input: {
     comments,
     closed,
     patchedSteps,
+    writes,
     run: async (args, options) => {
       const proc = Bun.spawn(["bun", "run", entry, ...args], {
         cwd: options?.cwd ?? projectDir,
-        env: { ...process.env, HOME: homeDir, ...options?.env } as NodeJS.ProcessEnv,
+        env: {
+          ...process.env,
+          HOME: homeDir,
+          XDG_STATE_HOME: join(homeDir, "state"),
+          ...options?.env,
+        } as NodeJS.ProcessEnv,
         stdout: "pipe",
         stderr: "pipe",
       });

@@ -22,6 +22,7 @@ const handleComment = (config: {
   attach: ReadonlyArray<string>;
   noPrefix: boolean;
   allowOutside: boolean;
+  dropAttachments: boolean;
   json: boolean;
 }): Effect.Effect<void, any, any> =>
   Effect.gen(function* () {
@@ -40,6 +41,7 @@ const handleComment = (config: {
       baseDir: markdownBaseDir(Option.getOrUndefined(config.bodyFile)),
       noPrefix: config.noPrefix,
       allowOutside: config.allowOutside,
+      dropAttachments: config.dropAttachments,
       allowedPaths: config.attach,
     };
     const editId = Option.getOrUndefined(config.edit);
@@ -95,6 +97,11 @@ export const flowCommentCmd = Command.make(
     allowOutside: Flag.boolean("allow-image-paths-outside").pipe(
       Flag.withDescription(
         "Allow Markdown images from outside the Markdown file's directory (or cwd for stdin)",
+      ),
+    ),
+    dropAttachments: Flag.boolean("drop-attachments").pipe(
+      Flag.withDescription(
+        "Allow the edit to remove attachments (images, files) that the remote text has and the new text does not reference",
       ),
     ),
     json: Flag.boolean("json").pipe(Flag.withDescription("Print the result as JSON")),

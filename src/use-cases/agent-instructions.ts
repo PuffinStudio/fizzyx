@@ -34,6 +34,7 @@ export const renderAgentInstructionsSection = (options: AgentInstructionsOptions
     '- Start of a session: `fizzyx flow work --agent`, then `fizzyx flow show <card>` and `fizzyx flow start <card>`. New card: `fizzyx flow create "<title>" --desc -` with a `## Steps` task list on stdin.',
     "- Each sub-task gets its own worktree and branch: `fizzyx dev start <slug> --kind <fix|feature> --worktree --agent`, then work in the printed `worktree_path`, commit there and report the commit hashes. Never switch branches in the main checkout.",
     "- The coordinator integrates those commits onto the base branch, runs the project's checks, ticks the step with `fizzyx flow show <card> --check <n>`, and closes the card with `fizzyx flow done <card>` once every step is ticked.",
+    "- Change a card's checklist with `fizzyx flow step add|rename|remove`. Rewrite a description only from `fizzyx flow edit <card> --draft`, and keep its `fizzy-attachment:` lines: they are the card's images and files.",
     "- `fizzyx dev doctor` reports branches whose commits are not on the base branch yet. Push, and delete branches or worktrees (`fizzyx dev cleanup --confirm-delete`), only when the user asks.",
     ...(options.cardLanguage
       ? [

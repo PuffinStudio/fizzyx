@@ -23,13 +23,16 @@ fizzyx flow create --draft
 fizzyx flow create "<title>" --desc <draft-path>
 fizzyx flow create "<title>" --assign <user> --desc <draft-path>
 fizzyx flow edit <card> --draft
-fizzyx flow edit <card> [--title "<title>"] [--desc <file|->]
+fizzyx flow edit <card> [--title "<title>"] [--desc <file|->] [--drop-attachments]
 fizzyx flow assign <card> <user>
 fizzyx flow comment <card> "<single-line body>"
 fizzyx flow comment <card> --body-file <markdown-file|->
 fizzyx flow comment <card> "<body>" --attach <image> [--attach <image>]
-fizzyx flow comment <card> --edit <comment-id> --body-file <markdown-file> [--no-prefix]
+fizzyx flow comment <card> --edit <comment-id> --body-file <markdown-file> [--no-prefix] [--drop-attachments]
 fizzyx flow show <card> [--check <n> | --uncheck <n>] [--json [--full]]
+fizzyx flow step add <card> "<text>"
+fizzyx flow step rename <card> <n> "<text>"
+fizzyx flow step remove <card> <n>
 fizzyx flow move <card> <column-id-or-name>
 fizzyx flow start <card>
 fizzyx flow review <card>
@@ -48,7 +51,8 @@ fizzyx flow repair
 `flow create` expects the standard draft shape with a `## Steps` task list; generate it with `flow create --draft` instead of passing plain text.
 `flow create` does not assign by default. Use `--assign <user>` while creating or `flow assign <card> <user>` afterwards.
 Drafts are stored outside the worktree in Git-local state (or the user state directory outside a Git repository). `flow edit <card> --draft` rebuilds one from the remote card.
-`flow edit` updates the title, description, or both. Description input accepts a standard card draft file or `-` for stdin and synchronizes its `## Steps` task list.
+`flow edit` updates the title, description, or both. Description input accepts a standard card draft file or `-` for stdin and synchronizes its `## Steps` task list. Steps are matched by their text, not their position: a step whose text is unchanged keeps its tick (even if the draft shows it open; reopen one with `flow show --uncheck`), `[x]` in the draft ticks it, a reworded step is updated in place, and a step added in the middle of the list is appended at the end.
+`flow step add|rename|remove` changes one step and nothing else. Prefer it to `flow edit --desc` when only the checklist changes: the description is not read back or rewritten. `<n>` is the 1-based position shown by `flow show`.
 `flow columns` lists the real columns and IDs on the configured board. `flow move` is the column-agnostic primitive for custom Fizzy boards. `flow start` uses the configured `in_progress` column; `flow review` is a convenience command for the built-in REVIEW preset.
 `flow move` also accepts the Fizzy system targets `maybe`/`triage` and `not-now`; closing remains guarded by `flow done`.
 `flow list` filters cards on the configured board, while `flow search` uses Fizzy full-text search and filters results back to the project board unless `--all-boards` is passed. `flow comment` records a standardized note and renders safe Markdown as Fizzy rich text; use `--body-file -` for multiline stdin.
@@ -70,10 +74,24 @@ Confirmed: ==A=={text:red} coloured text, as the Fizzy editor's text colour
 - Images must stay inside the Markdown file's directory (or the current directory for `-`/stdin and inline bodies), after resolving `..` and symlinks, must have an image extension and image content, and must be at most 20 MB, so Markdown from elsewhere cannot upload `~/.ssh` keys or `.env` files. Pass `--allow-image-paths-outside` to use images from other directories (for example with `flow edit --draft`, whose drafts live outside the worktree). Files named with `--attach` are always allowed.
 - Every file is checked before anything is uploaded or posted: a refused or missing file fails the command and nothing is posted.
 - Colours: `yellow`, `orange`, `red`, `magenta`, `purple`, `blue`, `green`, `sand`, `gray`. `{colour}` sets the highlight background, `{text:colour}` sets the text colour. They are written as the same `<mark>` markup the Fizzy editor stores, so they render in light and dark themes and stay editable in Fizzy. Highlights are not applied inside code.
-- `flow edit --draft` rebuilds the draft as plain text, so images and highlights already on a card are not carried into the draft; re-add them in the draft before applying it.
+- Highlights, links, bold/italic, inline code and heading levels already on a card are not carried into `flow show` output or a `flow edit --draft` draft, which are plain Markdown text; re-add them in the draft before applying it. Attachments and code blocks are carried (see below).
+
+### Attachments already on a card
+
+An image or file that is already attached to a card description or comment is printed by `flow show`, `flow show --json` and `flow edit --draft` as one reference:
+
+```markdown
+![Cart recommendations](fizzy-attachment:eyJfcmFpbHMiOnsiZGF0YSI6…--5d1c0e…)
+[spec.pdf](fizzy-attachment:eyJfcmFpbHMiOnsiZGF0YSI6…--9a77b2…)
+```
+
+- Keep the reference (the whole id, on one line) and `flow edit --desc` / `flow comment --edit` writes the same attachment back: nothing is uploaded again. Move the line to move the attachment; change the text in brackets to change its caption.
+- An edit whose new text leaves out an attachment the card has is refused, with the missing attachments listed and nothing changed. Put the reference lines back, or pass `--drop-attachments` to remove them on purpose.
+- In an edit, a reference must name an attachment of the text being edited. A cut-off or mistyped id fails the command instead of being written as text. `flow create` and a new `flow comment` accept any well-formed reference, so an attachment can be reused elsewhere.
+- A reference inside a code block or inline code is left as text.
 
 `flow reopen`, `flow unblock`, and `flow untriage` provide the inverse lifecycle actions. Unblock returns the card to the configured default column; untriage returns it to Fizzy's system Maybe state.
-Flow commands print compact text by default, which is the cheapest form for an agent to read. High-frequency commands also accept `--json` and return a single-line `ok`/`data`/`summary` envelope with next-action breadcrumbs. Card lists in JSON are lean (`number`, `title`, `column`, `assignees`, `steps: { done, total }`) and `flow show --json` carries the description once; add `--full` for every field.
+Flow commands print compact text by default, which is the cheapest form for an agent to read. High-frequency commands also accept `--json` and return a single-line `ok`/`data`/`summary` envelope with next-action breadcrumbs. Card lists in JSON are lean (`number`, `title`, `column`, `assignees`, `steps: { done, total }`) and `flow show --json` carries the description once, as the Markdown `flow edit --desc` accepts back; add `--full` for every field as Fizzy returns it. With `--json` nothing but the JSON document is printed: progress lines are left out even on stderr, so `2>&1 | jq` works.
 Set `flow.card.language: zh-CN` in `.fizzyx.yaml` to have the built-in card template and the generated `AGENTS.md` instruction ask for card content in Simplified Chinese (default `en`). Headings such as `## Steps` stay English, CLI output is unaffected, and a project-local `.agents/skills/fizzyx/CARD_TEMPLATE.md` still wins.
 `flow.wip_limit` (default 20) caps the in-progress cards of the token's user on the board.
 Normal flow commands never create or rename board columns. When `flow:` is missing, explicit `fizzyx init` installs the bundled preset; custom boards can map their existing default and in-progress column IDs in `.fizzyx.yaml` and use `flow move` for all other transitions.
@@ -91,6 +109,7 @@ fizzyx flow show <card>
 fizzyx flow start <card>
 fizzyx dev start <slug> --kind <feature|fix|hotfix|ops|chore|docs> --worktree --agent   # one worktree per sub-task; cd to worktree_path
 fizzyx flow show <card> --check <n>      # tick a step once its work is on the base branch
+fizzyx flow step add <card> "<text>"     # change the checklist without rewriting the description
 fizzyx flow done <card>
 ```
 

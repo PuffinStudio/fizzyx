@@ -14,6 +14,7 @@ const handleEdit = (config: {
   desc: Option.Option<string>;
   draft: boolean;
   allowOutside: boolean;
+  dropAttachments: boolean;
   json: boolean;
 }): Effect.Effect<void, any, any> =>
   Effect.gen(function* () {
@@ -49,6 +50,7 @@ const handleEdit = (config: {
         description,
         baseDir: markdownBaseDir(Option.getOrUndefined(config.desc)),
         allowOutside: config.allowOutside,
+        dropAttachments: config.dropAttachments,
       }),
     );
     yield* Console.log(
@@ -70,7 +72,7 @@ export const flowEditCmd = Command.make(
     title: Flag.string("title").pipe(Flag.withDescription("New card title"), Flag.optional),
     desc: Flag.string("desc").pipe(
       Flag.withDescription(
-        "New description file path ('-' for stdin); supports ![caption](image.png) uploads and ==highlights==",
+        "New description file path ('-' for stdin); supports ![caption](image.png) uploads, ==highlights== and the fizzy-attachment: references printed by --draft",
       ),
       Flag.optional,
     ),
@@ -80,6 +82,11 @@ export const flowEditCmd = Command.make(
     allowOutside: Flag.boolean("allow-image-paths-outside").pipe(
       Flag.withDescription(
         "Allow Markdown images from outside the Markdown file's directory (or cwd for stdin)",
+      ),
+    ),
+    dropAttachments: Flag.boolean("drop-attachments").pipe(
+      Flag.withDescription(
+        "Allow the edit to remove attachments (images, files) that the remote text has and the new text does not reference",
       ),
     ),
     json: Flag.boolean("json").pipe(Flag.withDescription("Print the result as JSON")),

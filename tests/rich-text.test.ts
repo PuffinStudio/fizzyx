@@ -34,6 +34,7 @@ const fakeApi = () => {
       posted.push(body);
       return Effect.succeed(undefined);
     },
+    listComments: () => Effect.succeed([{ id: "c-1", body: { html: "<p>old</p>" } }]),
     updateComment: (_number: number, _id: string, body: string) => {
       posted.push(body);
       return Effect.succeed(undefined);

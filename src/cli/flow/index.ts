@@ -15,6 +15,7 @@ import { flowReopenCmd } from "./reopen";
 import { flowReviewCmd } from "./review";
 import { flowShowCmd } from "./show";
 import { flowStartCmd } from "./start";
+import { flowStepCmd } from "./step";
 import { flowSearchCmd } from "./search";
 import { flowUnblockCmd } from "./unblock";
 import { flowUntriageCmd } from "./untriage";
@@ -32,6 +33,7 @@ export const flowCmd = Command.make("flow").pipe(
     flowAssignCmd,
     flowCommentCmd,
     flowShowCmd,
+    flowStepCmd,
     flowMoveCmd,
     flowStartCmd,
     flowReviewCmd,

@@ -345,8 +345,8 @@ export const makeFetchFizzyApi = (
     const obj = toRecord(value);
     if (!obj) return undefined;
     const plainText = readString(obj.plain_text);
-    if (!plainText) return {};
-    return { plain_text: plainText };
+    const html = readString(obj.html);
+    return { ...(plainText ? { plain_text: plainText } : {}), ...(html ? { html } : {}) };
   };
 
   const decodeColumnRef = (value: JsonValue): ColumnRef | undefined => {

@@ -1,4 +1,6 @@
 import type { Card, Comment } from "../domain/models";
+import { hasAttachments } from "../use-cases/attachments";
+import { markdownishText } from "../use-cases/flow-card-content";
 
 export type FlowBreadcrumb = {
   action: string;
@@ -52,7 +54,20 @@ export const leanCard = (card: Card): LeanCard => {
 export const cardsJsonData = (cards: ReadonlyArray<Card>, full: boolean): unknown =>
   full ? cards : cards.map(leanCard);
 
-/** The card as a reader needs it: one description, not the same text again as HTML. */
+/**
+ * A comment as plain text, or as Markdown when it holds attachments: Fizzy's plain text
+ * names an attachment but cannot be written back, the Markdown reference can.
+ */
+export const commentText = (comment: Comment): string => {
+  const html = comment.body?.html;
+  return html && hasAttachments(html) ? markdownishText(html) : (comment.body?.plain_text ?? "");
+};
+
+/**
+ * The card as a reader needs it: one description, not the same text again as HTML. The
+ * description is the Markdown `flow edit --desc` accepts back, so attachments appear as
+ * `fizzy-attachment:` references instead of vanishing into their caption text.
+ */
 export const cardDetailJsonData = (
   result: { card: Card; comments: ReadonlyArray<Comment>; toggled: unknown },
   full: boolean,
@@ -61,6 +76,10 @@ export const cardDetailJsonData = (
   const { descriptionHtml, ...card } = result.card;
   return {
     ...result,
-    card: card.description ? card : { ...card, ...(descriptionHtml ? { descriptionHtml } : {}) },
+    card: descriptionHtml ? { ...card, description: markdownishText(descriptionHtml) } : card,
+    comments: result.comments.map((comment) => {
+      const text = commentText(comment);
+      return { ...comment, body: text ? { plain_text: text } : {} };
+    }),
   };
 };

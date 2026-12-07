@@ -1,5 +1,6 @@
 import type { Card, Comment, Step } from "../domain/models";
 import { markdownishText } from "../use-cases/flow-card-content";
+import { commentText } from "./flow-json";
 import { parsePlannerDescription } from "../use-cases/planner-metadata";
 
 export type RenderColumn<T> = {
@@ -162,7 +163,7 @@ export const printCardDetail = (card: Card, comments: ReadonlyArray<Comment>): s
     lines.push("", "## Last comments");
     for (const comment of comments) {
       const creator = comment.creator?.name || "?";
-      const body = (comment.body?.plain_text || "").replace(/\n+/g, " / ").trim() || "(no content)";
+      const body = commentText(comment).replace(/\n+/g, " / ").trim() || "(no content)";
       lines.push(`- ${date(comment.created_at)} ${creator}: ${body}`);
     }
   }

@@ -4,7 +4,8 @@ import type { BoardCache, Card, ProjectConfig } from "../domain/models";
 import type { SetupProjectConfigInput } from "../ports/config-repository";
 import { ConfigRepo, CONFIG_FILE } from "../ports/config-repository";
 import { ensureFlowConfig } from "./flow-bootstrap";
-import { convertDescription, parseTemplateDescription } from "./flow-card-content";
+import { parseAttachments } from "./attachments";
+import { convertDescription, parseTemplateDescription, planStepSync } from "./flow-card-content";
 import { buildBoardUsers, resolveAssignableUser, resolveMineUser } from "./flow-user-resolution";
 import { makeFlowApiWithAuthRetry } from "./flow-auth";
 import {
@@ -40,7 +41,7 @@ import { transitionCard } from "./flow-card-transition";
 export { convertDescription } from "./flow-card-content";
 export { resolveUser } from "./flow-user-resolution";
 export { authLogin, authLogout, authStatus } from "./flow-auth";
-export { completeSteps, stepsFromDescription } from "./flow-step";
+export { addStep, completeSteps, removeStep, renameStep, stepsFromDescription } from "./flow-step";
 export { standardizeCard, standardizeBoard } from "./flow-standardize";
 export type { StandardizeCardResult } from "./flow-standardize";
 
@@ -206,6 +207,8 @@ export interface RichBodyOptions {
   allowOutside?: boolean;
   /** Image files named directly by the user (`--attach`). */
   allowedPaths?: ReadonlyArray<string>;
+  /** Let an edit remove attachments the remote text has (`--drop-attachments`). */
+  dropAttachments?: boolean;
 }
 
 export interface CommentOptions extends RichBodyOptions {
@@ -213,12 +216,21 @@ export interface CommentOptions extends RichBodyOptions {
   noPrefix?: boolean;
 }
 
-const richText = (env: Env, html: string, options: RichBodyOptions | undefined) =>
+/** `existing` is the remote text an edit replaces; a new card or comment has none. */
+const richText = (
+  env: Env,
+  html: string,
+  options: RichBodyOptions | undefined,
+  existing?: { html: string; subject: string },
+) =>
   renderRichText(html, {
     baseDir: options?.baseDir ?? process.cwd(),
     allowOutside: options?.allowOutside,
     allowedPaths: options?.allowedPaths,
     uploadImage: env.api.uploadImage,
+    existingHtml: existing?.html,
+    subject: existing?.subject,
+    dropAttachments: options?.dropAttachments,
   });
 
 export const addComment = (env: Env, number: number, body: string, options?: CommentOptions) =>
@@ -247,7 +259,21 @@ export const editComment = (
     const html = options?.noPrefix
       ? buildPlainCommentBody(normalized)
       : buildStandardizedCommentBody("note", normalized);
-    yield* env.api.updateComment(number, normalizedId, yield* richText(env, html, options));
+    // The stored comment is read first: its attachments are what the new body may refer
+    // to, and what it must not lose without being told to.
+    const current = (yield* env.api.listComments(number)).find(
+      (comment) => comment.id === normalizedId,
+    );
+    if (!current) {
+      return yield* new ValidationError({
+        message: `Comment ${normalizedId} was not found on card #${number}. \`fizzyx flow show ${number} --json\` lists comment ids.`,
+      });
+    }
+    const rendered = yield* richText(env, html, options, {
+      html: current.body?.html ?? "",
+      subject: `comment ${normalizedId} on card #${number}`,
+    });
+    yield* env.api.updateComment(number, normalizedId, rendered);
     return { number, commentId: normalizedId, body: normalized };
   });
 
@@ -616,7 +642,10 @@ export const edit = (
     const description =
       cardDescription === undefined
         ? undefined
-        : yield* richText(env, convertDescription(cardDescription), input);
+        : yield* richText(env, convertDescription(cardDescription), input, {
+            html: card?.descriptionHtml ?? "",
+            subject: `card #${number}`,
+          });
 
     yield* env.api.updateCard(number, {
       ...(nextTitle === undefined ? {} : { title: nextTitle }),
@@ -636,31 +665,14 @@ export const edit = (
         : [];
       yield* Effect.forEach(toAdd.concat(toRemove), (tag) => env.api.tagCard(number, tag));
 
-      const existingSteps = card?.steps ?? [];
-      const sharedCount = Math.min(existingSteps.length, parsed.templateSteps.length);
-      yield* Effect.forEach(
-        Array.from({ length: sharedCount }, (_, index) => index),
-        (index) => {
-          const existing = existingSteps[index]!;
-          const next = parsed.templateSteps[index]!;
-          if (
-            !existing.id ||
-            (existing.content === next.content && existing.completed === next.completed)
-          ) {
-            return Effect.succeed(undefined);
-          }
-          return env.api.updateStep(number, existing.id, {
-            content: next.content,
-            completed: next.completed,
-          });
-        },
+      const plan = planStepSync(card?.steps ?? [], parsed.templateSteps);
+      yield* Effect.forEach(plan.updates, (update) =>
+        env.api.updateStep(number, update.stepId, update.input),
       );
-      yield* Effect.forEach(parsed.templateSteps.slice(sharedCount), (step) =>
+      yield* Effect.forEach(plan.creates, (step) =>
         env.api.createStep(number, step.content, step.completed),
       );
-      yield* Effect.forEach(existingSteps.slice(sharedCount), (step) =>
-        step.id ? env.api.deleteStep(number, step.id) : Effect.succeed(undefined),
-      );
+      yield* Effect.forEach(plan.deletes, (stepId) => env.api.deleteStep(number, stepId));
     }
     yield* syncBoard(env);
     return number;
@@ -721,6 +733,12 @@ export const repairMarkdownDescription = (env: InitializedEnv, number: number) =
     const original = card.descriptionHtml || card.description || "";
     const description = convertDescription(original);
     if (description !== original) {
+      const kept = new Set(parseAttachments(description).map((attachment) => attachment.sgid));
+      if (parseAttachments(original).some((attachment) => !kept.has(attachment.sgid))) {
+        return yield* new ValidationError({
+          message: `Card #${number} was left as it is: re-rendering its description would drop attachments.`,
+        });
+      }
       yield* env.api.updateCardDescription(number, description);
     }
     yield* syncBoard(env);

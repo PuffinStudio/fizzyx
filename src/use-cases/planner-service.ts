@@ -34,6 +34,7 @@ import {
   toPlannerComment,
 } from "./planner-transform";
 import { parsePlannerDescription } from "./planner-metadata";
+import { hasAttachments } from "./attachments";
 import { convertDescription } from "./flow-card-content";
 
 export { analyzePlannerHealth } from "./planner-analytics";
@@ -304,6 +305,15 @@ export const setPlannerCardDeadline = (
           Effect.fail(new Error(`Could not load planner card #${input.cardNumber}`)),
         ),
       );
+    // The deadline lives in the description, which is rebuilt here from its plain text.
+    // That would strip attachments, so such a card is refused rather than rewritten.
+    if (hasAttachments(rawCard.description_html ?? "")) {
+      return yield* Effect.fail(
+        new Error(
+          `Card #${input.cardNumber} has attachments in its description; setting a deadline here would remove them. Edit the card in Fizzy instead.`,
+        ),
+      );
+    }
     const parsed = parsePlannerDescription(rawCard.description || "");
     const deadline = normalizeDeadlineInput(input.deadline);
 
