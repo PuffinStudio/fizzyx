@@ -269,7 +269,7 @@ const getBuiltinWorkflow = (): string =>
     '- fizzyx flow edit <card> --desc <draft-file> [--title "<title>"] — edit using the same standard draft format and synchronize steps',
     '- fizzyx flow step add <card> "<text>" | rename <card> <n> "<text>" | remove <card> <n> — change one step without rewriting the description',
     "- fizzyx flow assign <card> <user> — assign after creation",
-    "- fizzyx flow comment <card> <body> — add a standardized note",
+    "- fizzyx flow comment <card> <body> [--attach <file>] — add a standardized note, with images or files (PDF, Office, ZIP, …)",
     "- fizzyx flow move <card> <column-id-or-name|maybe|not-now> — generic transition for custom boards and Fizzy system states",
     "- fizzyx flow start <card> — move to IN PROGRESS and self-assign",
     "- fizzyx flow review <card> — request review-ready state",

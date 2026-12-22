@@ -5,7 +5,9 @@ import { ValidationError } from "../domain/errors";
  * `<action-text-attachment sgid="…">` element. In Markdown the CLI writes it as one
  * reference, `![caption](fizzy-attachment:<sgid>)` for images and
  * `[name](fizzy-attachment:<sgid>)` for everything else, and turns that reference back
- * into the same element on write. The scheme keeps it apart from a local path (which
+ * into the same element on write. A file's reference also says how large it is, and its
+ * real name when a caption hides it, as a link title that is ignored on write:
+ * `[name](fizzy-attachment:<sgid> (88 KB))`. The scheme keeps it apart from a local path (which
  * means "upload this file") and from a web URL.
  */
 export const ATTACHMENT_SCHEME = "fizzy-attachment:";
@@ -15,6 +17,8 @@ export interface Attachment {
   sgid?: string;
   contentType?: string;
   filename?: string;
+  /** Size in bytes. */
+  filesize?: number;
   caption?: string;
   /** The opening tag exactly as stored. */
   openTag: string;
@@ -43,6 +47,10 @@ export const attribute = (tag: string, name: string): string | undefined => {
   return value === undefined ? undefined : decodeEntities(value);
 };
 
+/** The visible text of an HTML fragment. */
+export const htmlText = (html: string): string =>
+  decodeEntities(html.replace(/<[^>]*>/g, "")).trim();
+
 const isImage = (attachment: Pick<Attachment, "contentType">): boolean =>
   /^image\//i.test(attachment.contentType ?? "");
 
@@ -67,6 +75,7 @@ const parseAttachment = (element: string): Attachment => {
     sgid: attribute(openTag, "sgid") || undefined,
     contentType,
     filename,
+    filesize: Number(attribute(openTag, "filesize")) || undefined,
     caption,
     openTag,
     text,
@@ -79,11 +88,13 @@ export const parseAttachments = (html: string): Attachment[] =>
 
 export const hasAttachments = (html: string): boolean => /<action-text-attachment\b/i.test(html);
 
+// Markdown is printed with runs of spaces collapsed, so names are compared that way too.
+const collapseSpaces = (value: string): string => value.replace(/\s+/g, " ").trim();
+
 // `&` and `<` are written as entities, not backslash escapes: comment bodies are
 // HTML-escaped before Markdown sees them, which would turn `\&` into a literal `&amp;`.
 const escapeMarkdownText = (value: string): string =>
-  value
-    .replace(/\s+/g, " ")
+  collapseSpaces(value)
     .replace(/[\\[\]*_`~]/g, (char) => `\\${char}`)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;");
@@ -94,10 +105,30 @@ const remoteImageUrl = (attachment: Attachment): string | undefined => {
   return url && isImage(attachment) && /^https?:\/\/[^\s()]+$/.test(url) ? url : undefined;
 };
 
+const readableSize = (bytes: number): string => {
+  if (bytes < 1024) return `${bytes} B`;
+  const kilobytes = Math.round(bytes / 1024);
+  return kilobytes < 1024 ? `${kilobytes} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+};
+
+// Written as a `(…)` title because comment bodies escape quotes before Markdown sees
+// them, which would break a `"…"` title.
+const fileTitle = (attachment: Attachment): string => {
+  const { contentType, filename, filesize, text } = attachment;
+  if (!filename || isImage(attachment)) return "";
+  const details = [
+    filename === text ? undefined : escapeMarkdownText(filename).replace(/[()]/g, "\\$&"),
+    // The extension says what the file is; without one, the content type has to.
+    filename.includes(".") ? undefined : contentType,
+    filesize && readableSize(filesize),
+  ].filter(Boolean);
+  return details.length > 0 ? ` (${details.join(", ")})` : "";
+};
+
 const attachmentMarkdown = (attachment: Attachment): string => {
   const text = escapeMarkdownText(attachment.text);
   if (attachment.sgid) {
-    return `${isImage(attachment) ? "!" : ""}[${text}](${ATTACHMENT_SCHEME}${attachment.sgid})`;
+    return `${isImage(attachment) ? "!" : ""}[${text}](${ATTACHMENT_SCHEME}${attachment.sgid}${fileTitle(attachment)})`;
   }
   const url = remoteImageUrl(attachment);
   return url ? `![${text}](${url})` : text;
@@ -177,7 +208,7 @@ export const resolveAttachmentReferences = (html: string, options: ResolveOption
   // a missing caption is not written back as a caption.
   const stored = (known: Attachment, text: string | undefined): string => {
     used.add(known);
-    const unchanged = text === undefined || text === known.text;
+    const unchanged = text === undefined || collapseSpaces(text) === collapseSpaces(known.text);
     return `${unchanged ? known.openTag : withCaption(known.openTag, text)}</action-text-attachment>`;
   };
 
@@ -210,7 +241,7 @@ export const resolveAttachmentReferences = (html: string, options: ResolveOption
     .replace(REFERENCE_LINK, (whole, inner: string) => {
       const href = attribute(whole.slice(0, whole.indexOf(">") + 1), "href");
       if (!href?.startsWith(ATTACHMENT_SCHEME)) return whole;
-      const text = decodeEntities(inner.replace(/<[^>]*>/g, "")).trim();
+      const text = htmlText(inner);
       // `<fizzy-attachment:…>` autolinks carry the reference itself as their text.
       return element(href, text === href ? undefined : text);
     });

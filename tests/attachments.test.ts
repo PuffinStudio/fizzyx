@@ -65,7 +65,7 @@ const cardApi = (html = descriptionHtml) => {
       if (input.description !== undefined) descriptions.push(input.description);
       return Effect.succeed(undefined);
     },
-    uploadImage: () => {
+    uploadFile: () => {
       uploads += 1;
       return Effect.succeed("sgid-new");
     },
@@ -107,7 +107,7 @@ test("a description with attachments survives the Markdown round trip", async ()
     `![首页 \\[v2\\] &amp; "购物车"](fizzy-attachment:${SGID_HOME})`,
   );
   expect(markdown.split("\n")).toContain(`![](fizzy-attachment:${SGID_CART})`);
-  expect(markdown.split("\n")).toContain(`[spec\\_v2.pdf](fizzy-attachment:${SGID_PDF})`);
+  expect(markdown.split("\n")).toContain(`[spec\\_v2.pdf](fizzy-attachment:${SGID_PDF} (88 KB))`);
   expect(markdown).not.toContain("Download");
   expect(markdown).toContain("```sh\n- not a list\n  # not a heading\n```");
 
@@ -130,6 +130,31 @@ test("a description with attachments survives the Markdown round trip", async ()
 
   // What was written reads back as the same Markdown.
   expect(markdownishText(written)).toBe(markdown);
+});
+
+test("a file attachment with an awkward name round-trips through card and comment edits", async () => {
+  const filename = "反馈 “终稿”  (1) [v2] &amp; &quot;签字&quot;　_final_.doc";
+  const file = (caption: string) =>
+    `<action-text-attachment sgid="${SGID_PDF}" content-type="application/msword" url="/blobs/x.doc" filename="${filename}" filesize="4121646"${caption}>`;
+
+  for (const open of [file(""), file(' caption="第三次 (客户) 反馈"')]) {
+    const html = `<p>原件</p>\n${open}<div class="attachment attachment--file"><strong>x</strong> <span>3.93 MB</span></div></action-text-attachment>`;
+    const markdown = markdownishText(html);
+    expect(markdown).toContain("3.9 MB");
+    // The real name stays visible when a caption takes its place.
+    expect(markdown).toContain("签字");
+
+    const card = cardApi(html);
+    await Effect.runPromise(edit(card.env, 42, { description: draft(markdown) }));
+    const comment = commentApi(html);
+    await Effect.runPromise(editComment(comment.env, 42, "c-1", markdown, { noPrefix: true }));
+
+    expect(card.uploads()).toBe(0);
+    for (const written of [card.descriptions[0]!, comment.posted[0]!]) {
+      expect(written).toBe(`<p>原件</p>\n${open}</action-text-attachment>`);
+      expect(markdownishText(written)).toBe(markdown);
+    }
+  }
 });
 
 test("changing a reference's text changes the caption and nothing else", async () => {

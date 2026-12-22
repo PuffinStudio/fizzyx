@@ -189,7 +189,7 @@ test("edit uploads description images and highlights plain-paragraph description
     descriptions.push(input.description);
     return Effect.succeed(undefined);
   };
-  api.uploadImage = () => Effect.succeed("sgid-9");
+  api.uploadFile = () => Effect.succeed("sgid-9");
   api.showCard = () => Effect.succeed({ number: 42, title: "T", steps: [] });
   api.createStep = () => Effect.succeed(undefined);
   api.identity = () => Effect.succeed({ userId: "user-1", name: "User" });

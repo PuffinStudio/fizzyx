@@ -1,18 +1,11 @@
 import { Console, Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/unstable/cli";
-import { resolve } from "node:path";
 import { ValidationError } from "../../domain/errors";
 import { addComment, editComment } from "../../use-cases/flow-service";
+import { attachMarkdown } from "../../use-cases/rich-text";
 import { markdownBaseDir, readDescription } from "../flow-input";
 import { runWithFlowRuntimeEnv } from "../flow-workflow";
 import { flowJson } from "../flow-json";
-
-// `--attach a.png` appends `![](/abs/a.png)`; segments are URL-encoded so spaces
-// and brackets in file names survive the Markdown parser.
-const attachmentMarkdown = (paths: ReadonlyArray<string>): string =>
-  paths
-    .map((path) => `![](${resolve(path).split("/").map(encodeURIComponent).join("/")})`)
-    .join("\n\n");
 
 const handleComment = (config: {
   card: number;
@@ -35,7 +28,7 @@ const handleComment = (config: {
       ? config.body.value
       : yield* readDescription(Option.getOrElse(config.bodyFile, () => ""));
     const body = config.attach.length
-      ? `${text.trimEnd()}\n\n${attachmentMarkdown(config.attach)}`
+      ? `${text.trimEnd()}\n\n${config.attach.map(attachMarkdown).join("\n\n")}`
       : text;
     const options = {
       baseDir: markdownBaseDir(Option.getOrUndefined(config.bodyFile)),
@@ -79,7 +72,7 @@ export const flowCommentCmd = Command.make(
     body: Argument.string("body").pipe(Argument.withDescription("Comment text"), Argument.optional),
     bodyFile: Flag.string("body-file").pipe(
       Flag.withDescription(
-        "Markdown comment file path ('-' for stdin). ![caption](shot.png) uploads local images (relative to the file); ==text==, ==text=={red} and ==text=={text:red} highlight",
+        "Markdown comment file path ('-' for stdin). ![caption](shot.png) uploads a local image and [name](spec.docx) attaches a local file (paths relative to the Markdown file); ==text==, ==text=={red} and ==text=={text:red} highlight",
       ),
       Flag.optional,
     ),
@@ -88,7 +81,9 @@ export const flowCommentCmd = Command.make(
       Flag.optional,
     ),
     attach: Flag.string("attach").pipe(
-      Flag.withDescription("Image file to append to the comment (repeatable)"),
+      Flag.withDescription(
+        "Image or file (PDF, Office, WPS, CSV, text, Markdown, ZIP) to append to the comment (repeatable)",
+      ),
       Flag.atLeast(0),
     ),
     noPrefix: Flag.boolean("no-prefix").pipe(
@@ -96,7 +91,7 @@ export const flowCommentCmd = Command.make(
     ),
     allowOutside: Flag.boolean("allow-image-paths-outside").pipe(
       Flag.withDescription(
-        "Allow Markdown images from outside the Markdown file's directory (or cwd for stdin)",
+        "Allow Markdown images and linked files from outside the Markdown file's directory (or cwd for stdin)",
       ),
     ),
     dropAttachments: Flag.boolean("drop-attachments").pipe(
@@ -109,6 +104,6 @@ export const flowCommentCmd = Command.make(
   handleComment,
 ).pipe(
   Command.withDescription(
-    "Add or edit a Markdown comment on a card; local images upload as attachments",
+    "Add or edit a Markdown comment on a card; local images and linked files upload as attachments",
   ),
 );

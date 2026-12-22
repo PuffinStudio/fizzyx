@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { ValidationError } from "../src/domain/errors";
 import type { FizzyApi } from "../src/ports/fizzy-api";
-import { addComment, editComment } from "../src/use-cases/flow-service";
-import type { ImageFile } from "../src/use-cases/rich-text";
+import { add, addComment, editComment } from "../src/use-cases/flow-service";
+import type { UploadFile } from "../src/use-cases/rich-text";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
@@ -23,10 +23,10 @@ const tempDir = () => {
 };
 
 const fakeApi = () => {
-  const uploads: ImageFile[] = [];
+  const uploads: UploadFile[] = [];
   const posted: string[] = [];
   const api = {
-    uploadImage: (file: ImageFile) => {
+    uploadFile: (file: UploadFile) => {
       uploads.push(file);
       return Effect.succeed(`sgid-${uploads.length}`);
     },
@@ -138,6 +138,117 @@ test("images outside the Markdown directory or without an image extension are re
     addComment(env(api), 7, "![a](../secret.png)", { baseDir: dir, allowOutside: true }),
   );
   expect(uploads.map((file) => file.filename)).toEqual(["secret.png"]);
+});
+
+test("a link to a local file attaches it with its type and name; other links stay links", async () => {
+  const dir = tempDir();
+  mkdirSync(join(dir, "docs"));
+  writeFileSync(join(dir, "docs", "客户反馈 (1).doc"), "word");
+  writeFileSync(join(dir, "报价.XLSX"), "sheet");
+  writeFileSync(join(dir, "main.ts"), "code");
+  const { api, uploads, posted } = fakeApi();
+
+  await Effect.runPromise(
+    addComment(
+      env(api),
+      7,
+      [
+        "[第三次 **反馈**](docs/客户反馈%20(1).doc)",
+        "",
+        "[报价.XLSX](./报价.XLSX)",
+        "",
+        "[code](main.ts) [web](https://example.com/a.pdf) [part](docs/a.md#top) `[x](missing.pdf)`",
+      ].join("\n"),
+      { baseDir: dir, noPrefix: true },
+    ),
+  );
+
+  expect(uploads.map((file) => [file.filename, file.contentType, file.bytes.length])).toEqual([
+    ["客户反馈 (1).doc", "application/msword", 4],
+    ["报价.XLSX", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 5],
+  ]);
+  expect(posted).toEqual([
+    [
+      '<action-text-attachment sgid="sgid-1" content-type="application/msword" filename="客户反馈 (1).doc" caption="第三次 反馈"></action-text-attachment>',
+      '<action-text-attachment sgid="sgid-2" content-type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" filename="报价.XLSX"></action-text-attachment>',
+      '<p><a href="main.ts">code</a> <a href="https://example.com/a.pdf">web</a> <a href="docs/a.md#top">part</a> <code>[x](missing.pdf)</code></p>',
+    ].join("\n"),
+  ]);
+});
+
+test("a card description whose only markup is a file link still attaches the file", async () => {
+  const dir = tempDir();
+  writeFileSync(join(dir, "spec.pdf"), "%PDF-1.7");
+  const { api, uploads } = fakeApi();
+  const created: string[] = [];
+  Object.assign(api, {
+    listColumns: () => Effect.succeed([{ id: "todo", name: "TODO" }]),
+    createCard: (input: { title: string; description: string }) => {
+      created.push(input.description);
+      return Effect.succeed({ number: 50, title: input.title });
+    },
+    triageCard: () => Effect.succeed(undefined),
+    showCard: () =>
+      Effect.succeed({ number: 50, title: "New", column: { id: "todo", name: "TODO" } }),
+    createStep: () => Effect.succeed(undefined),
+    identity: () => Effect.succeed({ userId: "me" }),
+    listCards: () => Effect.succeed([]),
+  });
+
+  await Effect.runPromise(
+    add(
+      {
+        config: { board: "board-1", flow: { columns: {}, users: {} } },
+        cacheRepo: { write: () => Effect.succeed(undefined) },
+        api,
+      } as never,
+      { title: "New", description: "[spec](spec.pdf)\n\n## Steps\n\n- [ ] Read", baseDir: dir },
+    ),
+  );
+
+  expect(uploads.map((file) => file.contentType)).toEqual(["application/pdf"]);
+  expect(created).toEqual([
+    '<action-text-attachment sgid="sgid-1" content-type="application/pdf" filename="spec.pdf" caption="spec"></action-text-attachment>',
+  ]);
+});
+
+test("a missing, outside or disguised file is refused before any upload or post", async () => {
+  const outside = tempDir();
+  const dir = join(outside, "notes");
+  mkdirSync(dir);
+  writeFileSync(join(outside, "contract.pdf"), "%PDF-1.7");
+  writeFileSync(join(dir, "ok.docx"), "word");
+  writeFileSync(join(dir, ".env"), "TOKEN=1");
+  symlinkSync(join(dir, ".env"), join(dir, "readme.txt"));
+  const { api, uploads, posted } = fakeApi();
+
+  const error = await Effect.runPromise(
+    Effect.flip(
+      addComment(
+        env(api),
+        7,
+        "[a](ok.docx) [b](gone.pdf) [c](../contract.pdf) [d](readme.txt) ![e](ok.docx)",
+        { baseDir: dir },
+      ),
+    ),
+  );
+
+  expect(error).toBeInstanceOf(ValidationError);
+  expect(error.message).toContain(`file not found: ${join(dir, "gone.pdf")}`);
+  expect(error.message).toContain(`file outside ${dir}: ${join(outside, "contract.pdf")}`);
+  expect(error.message).toContain(
+    `symlink to a file type that cannot be attached: ${join(dir, "readme.txt")}`,
+  );
+  expect(error.message).toContain(
+    `not a .png, .jpg, .jpeg, .gif or .webp file: ${join(dir, "ok.docx")}`,
+  );
+  expect(uploads).toEqual([]);
+  expect(posted).toEqual([]);
+
+  await Effect.runPromise(
+    addComment(env(api), 7, "[c](../contract.pdf)", { baseDir: dir, allowOutside: true }),
+  );
+  expect(uploads.map((file) => file.filename)).toEqual(["contract.pdf"]);
 });
 
 test("a FIFO named like an image is refused instead of blocking the read", async () => {

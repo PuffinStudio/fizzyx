@@ -112,6 +112,41 @@ test("flow edit --desc keeps the attachment, refuses to lose it, and drops it on
   ]);
 });
 
+test("flow comment --attach takes files and images from anywhere and refuses other types", async () => {
+  const doc = join(board.homeDir, "客户反馈 (1).doc");
+  const png = join(board.homeDir, "shot.png");
+  const key = join(board.homeDir, "id_ed25519");
+  writeFileSync(doc, "word");
+  writeFileSync(png, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+  writeFileSync(key, "secret");
+
+  const refused = await board.run(["flow", "comment", "7", "x", "--attach", doc, "--attach", key]);
+  expect(refused.exitCode).not.toBe(0);
+  expect(refused.stdout + refused.stderr).toContain(key);
+  expect(board.uploads).toEqual([]);
+  const before = board.comments.length;
+
+  const args = ["flow", "comment", "7", "原件", "--no-prefix", "--attach", doc, "--attach", png];
+  expect((await board.run(args)).exitCode).toBe(0);
+  expect(board.uploads).toContainEqual({
+    filename: "客户反馈 (1).doc",
+    contentType: "application/msword",
+    bytes: 4,
+  });
+  expect(board.uploads).toContainEqual({
+    filename: "shot.png",
+    contentType: "image/png",
+    bytes: 4,
+  });
+  expect(board.comments.slice(before).map((comment) => comment.body)).toEqual([
+    [
+      "<p>原件</p>",
+      '<action-text-attachment sgid="sgid-2" content-type="application/msword" filename="客户反馈 (1).doc"></action-text-attachment>',
+      '<action-text-attachment sgid="sgid-1" content-type="image/png" filename="shot.png"></action-text-attachment>',
+    ].join("\n"),
+  ]);
+});
+
 test("flow step add, rename and remove call only the step endpoints", async () => {
   board.writes.length = 0;
 

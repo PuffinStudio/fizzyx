@@ -32,8 +32,8 @@ export interface FizzyApi {
     commentId: string,
     body: string,
   ) => Effect.Effect<void, ApiError>;
-  /** Direct-uploads an image and returns its Action Text attachable sgid. */
-  uploadImage: (file: {
+  /** Direct-uploads an image or file and returns its Action Text attachable sgid. */
+  uploadFile: (file: {
     filename: string;
     contentType: string;
     bytes: Uint8Array;

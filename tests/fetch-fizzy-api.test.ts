@@ -443,7 +443,7 @@ test("updateComment sends the official PATCH request", async () => {
   expect(JSON.parse(summary.bodyText)).toEqual({ body: "fixed" });
 });
 
-test("uploadImage registers the blob with size and MD5, then PUTs bytes with only the signed headers", async () => {
+test("uploadFile registers the blob with size and MD5, then PUTs bytes with only the signed headers", async () => {
   const bytes = new TextEncoder().encode("hello");
   const { calls, result } = await withMockFetchSequence(
     [
@@ -458,7 +458,7 @@ test("uploadImage registers the blob with size and MD5, then PUTs bytes with onl
     ],
     () =>
       Effect.runPromise(
-        makeFetchFizzyApi(makeConfig(), "token").uploadImage({
+        makeFetchFizzyApi(makeConfig(), "token").uploadFile({
           filename: "shot.png",
           contentType: "image/png",
           bytes,
@@ -488,7 +488,7 @@ test("uploadImage registers the blob with size and MD5, then PUTs bytes with onl
   expect(put.bodyText).toBe("hello");
 });
 
-test("uploadImage fails when the byte upload is rejected", async () => {
+test("uploadFile fails when the byte upload is rejected", async () => {
   const { result } = await withMockFetchSequence(
     [
       jsonResponse({ attachable_sgid: "sgid-1", direct_upload: { url: "/disk/abc", headers: {} } }),
@@ -497,7 +497,7 @@ test("uploadImage fails when the byte upload is rejected", async () => {
     () =>
       Effect.runPromise(
         Effect.flip(
-          makeFetchFizzyApi(makeConfig(), "token").uploadImage({
+          makeFetchFizzyApi(makeConfig(), "token").uploadFile({
             filename: "shot.png",
             contentType: "image/png",
             bytes: new Uint8Array([1]),

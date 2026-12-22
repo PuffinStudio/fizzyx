@@ -27,7 +27,7 @@ fizzyx flow edit <card> [--title "<title>"] [--desc <file|->] [--drop-attachment
 fizzyx flow assign <card> <user>
 fizzyx flow comment <card> "<single-line body>"
 fizzyx flow comment <card> --body-file <markdown-file|->
-fizzyx flow comment <card> "<body>" --attach <image> [--attach <image>]
+fizzyx flow comment <card> "<body>" --attach <file> [--attach <file>]
 fizzyx flow comment <card> --edit <comment-id> --body-file <markdown-file> [--no-prefix] [--drop-attachments]
 fizzyx flow show <card> [--check <n> | --uncheck <n>] [--json [--full]]
 fizzyx flow step add <card> "<text>"
@@ -58,20 +58,24 @@ Drafts are stored outside the worktree in Git-local state (or the user state dir
 `flow list` filters cards on the configured board, while `flow search` uses Fizzy full-text search and filters results back to the project board unless `--all-boards` is passed. `flow comment` records a standardized note and renders safe Markdown as Fizzy rich text; use `--body-file -` for multiline stdin.
 `flow comment --no-prefix` posts the body exactly as written, without the standard `note:` prefix.
 
-### Images and highlights
+### Images, files and highlights
 
-Comments (`flow comment`, including `--edit`) and card descriptions (`flow create --desc`, `flow edit --desc`) accept two extras in their Markdown:
+Comments (`flow comment`, including `--edit`) and card descriptions (`flow create --desc`, `flow edit --desc`) accept three extras in their Markdown:
 
 ```markdown
 ![Cart recommendations](shots/cart.png)
+
+[Client feedback](docs/feedback.docx)
 
 Answer: ==A== yellow highlight (Fizzy's default)
 Decision: ==ship Friday=={green} coloured highlight
 Confirmed: ==A=={text:red} coloured text, as the Fizzy editor's text colour
 ```
 
-- A local image (`png`, `jpg`/`jpeg`, `gif`, `webp`) is uploaded to Fizzy and embedded as an attachment; the alt text becomes its caption. Paths resolve relative to the Markdown file, or to the current directory for `-`/stdin and inline bodies. Encode spaces as `%20`. `http(s)` images are left untouched. `--attach <file>` appends images to a comment without editing the Markdown.
-- Images must stay inside the Markdown file's directory (or the current directory for `-`/stdin and inline bodies), after resolving `..` and symlinks, must have an image extension and image content, and must be at most 20 MB, so Markdown from elsewhere cannot upload `~/.ssh` keys or `.env` files. Pass `--allow-image-paths-outside` to use images from other directories (for example with `flow edit --draft`, whose drafts live outside the worktree). Files named with `--attach` are always allowed.
+- A local image (`png`, `jpg`/`jpeg`, `gif`, `webp`) is uploaded to Fizzy and embedded as an attachment; the alt text becomes its caption. Paths resolve relative to the Markdown file, or to the current directory for `-`/stdin and inline bodies. Encode spaces as `%20`. `http(s)` images are left untouched.
+- A link to a local file attaches the file: `pdf`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`, `wps`, `et`, `dps`, `csv`, `txt`, `md`, `zip`. Paths resolve as for images. The file keeps its name; link text that differs from the name becomes its caption. Every other link stays a link: web URLs, other file types, and a path with an anchor (`docs/guide.md#setup`, the way to link to a Markdown file without attaching it). `![…](…)` is for images only.
+- `--attach <file>` appends an image or a file of these types to a comment without editing the Markdown.
+- Images and linked files must stay inside the Markdown file's directory (or the current directory for `-`/stdin and inline bodies), after resolving `..` and symlinks, must be of a listed type (an image also by its content), and must be at most 20 MB, so Markdown from elsewhere cannot upload `~/.ssh` keys or `.env` files. Pass `--allow-image-paths-outside` to use images and files from other directories (for example with `flow edit --draft`, whose drafts live outside the worktree). Files named with `--attach` are always allowed.
 - Every file is checked before anything is uploaded or posted: a refused or missing file fails the command and nothing is posted.
 - Colours: `yellow`, `orange`, `red`, `magenta`, `purple`, `blue`, `green`, `sand`, `gray`. `{colour}` sets the highlight background, `{text:colour}` sets the text colour. They are written as the same `<mark>` markup the Fizzy editor stores, so they render in light and dark themes and stay editable in Fizzy. Highlights are not applied inside code.
 - Highlights, links, bold/italic, inline code and heading levels already on a card are not carried into `flow show` output or a `flow edit --draft` draft, which are plain Markdown text; re-add them in the draft before applying it. Attachments and code blocks are carried (see below).
@@ -80,11 +84,12 @@ Confirmed: ==A=={text:red} coloured text, as the Fizzy editor's text colour
 
 An image or file that is already attached to a card description or comment is printed by `flow show`, `flow show --json` and `flow edit --draft` as one reference:
 
-```markdown
+```text
 ![Cart recommendations](fizzy-attachment:eyJfcmFpbHMiOnsiZGF0YSI6…--5d1c0e…)
-[spec.pdf](fizzy-attachment:eyJfcmFpbHMiOnsiZGF0YSI6…--9a77b2…)
+[spec.pdf](fizzy-attachment:eyJfcmFpbHMiOnsiZGF0YSI6…--9a77b2… (88 KB))
 ```
 
+- A file's size, and its name when a caption hides it, follow the id in parentheses. They are information only and are ignored on write.
 - Keep the reference (the whole id, on one line) and `flow edit --desc` / `flow comment --edit` writes the same attachment back: nothing is uploaded again. Move the line to move the attachment; change the text in brackets to change its caption.
 - An edit whose new text leaves out an attachment the card has is refused, with the missing attachments listed and nothing changed. Put the reference lines back, or pass `--drop-attachments` to remove them on purpose.
 - In an edit, a reference must name an attachment of the text being edited. A cut-off or mistyped id fails the command instead of being written as text. `flow create` and a new `flow comment` accept any well-formed reference, so an attachment can be reused elsewhere.
