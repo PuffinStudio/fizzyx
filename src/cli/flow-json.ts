@@ -1,5 +1,5 @@
 import type { Card, Comment } from "../domain/models";
-import { hasAttachments } from "../use-cases/attachments";
+import { escapeRemoteText, hasAttachments } from "../use-cases/attachments";
 import { markdownishText } from "../use-cases/flow-card-content";
 
 export type FlowBreadcrumb = {
@@ -60,7 +60,9 @@ export const cardsJsonData = (cards: ReadonlyArray<Card>, full: boolean): unknow
  */
 export const commentText = (comment: Comment): string => {
   const html = comment.body?.html;
-  return html && hasAttachments(html) ? markdownishText(html) : (comment.body?.plain_text ?? "");
+  return html && hasAttachments(html)
+    ? markdownishText(html)
+    : escapeRemoteText(comment.body?.plain_text ?? "");
 };
 
 /**
@@ -76,7 +78,7 @@ export const cardDetailJsonData = (
   const { descriptionHtml, ...card } = result.card;
   return {
     ...result,
-    card: descriptionHtml ? { ...card, description: markdownishText(descriptionHtml) } : card,
+    card: { ...card, description: markdownishText(descriptionHtml || card.description || "") },
     comments: result.comments.map((comment) => {
       const text = commentText(comment);
       return { ...comment, body: text ? { plain_text: text } : {} };

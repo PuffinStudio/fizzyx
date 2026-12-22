@@ -29,7 +29,8 @@ commands take `--agent` for `key: value` lines.
 7. `fizzyx flow done <card>` closes the card once every step is ticked. An optional second
    argument is a free-text closing note. `--complete-steps` ticks what is left first.
 
-Other moves: `flow comment <card> "<note>"` (or `--body-file -`), `flow block <card>
+Other moves: `flow comment <card> "<note>"` (or `--body-file -`; `--attach <file>` for an image,
+PDF or Office file), `flow block <card>
 "<reason>"` / `flow unblock`, `flow move <card> <column>` on boards with custom columns
 (`flow columns` lists them), `flow step add <card> "<text>"` / `flow step rename <card> <n>
 "<text>"` / `flow step remove <card> <n>` to change the checklist.

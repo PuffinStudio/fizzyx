@@ -12,6 +12,6 @@ export const readDescription = (path: string): Effect.Effect<string, any, any> =
         catch: (cause) => new Error(`failed to read ${path}: ${String(cause)}`),
       });
 
-/** Image paths resolve next to the Markdown file, or against cwd for stdin/arguments. */
+/** Image and file paths resolve next to the Markdown file, or against cwd for stdin/arguments. */
 export const markdownBaseDir = (path: string | undefined): string =>
   path && path !== "-" ? dirname(resolve(path)) : process.cwd();

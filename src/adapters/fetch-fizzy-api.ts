@@ -447,7 +447,7 @@ export const makeFetchFizzyApi = (
   // Rails Active Storage direct upload: register the blob, then PUT the bytes to
   // the returned URL with exactly the headers it asks for (no bearer token: the
   // URL may point at an object store).
-  const uploadImage: FizzyApi["uploadImage"] = (file) =>
+  const uploadFile: FizzyApi["uploadFile"] = (file) =>
     Effect.gen(function* () {
       const checksum = createHash("md5").update(file.bytes).digest("base64");
       const blob = toRecord(
@@ -609,7 +609,7 @@ export const makeFetchFizzyApi = (
           FizzyEffect.updateComment({ ...accountParams, cardNumber: number, commentId }, { body }),
         ),
       ),
-    uploadImage,
+    uploadFile,
     closeCard: (number) =>
       asVoid(runGenerated(FizzyEffect.closeCard({ ...accountParams, cardNumber: number }))),
     reopenCard: (number) =>

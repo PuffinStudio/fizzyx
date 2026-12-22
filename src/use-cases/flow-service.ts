@@ -201,11 +201,11 @@ export const searchFlowCards = (env: Env, query: string, options?: { allBoards?:
   });
 
 export interface RichBodyOptions {
-  /** Directory images resolve against and must stay inside (defaults to cwd). */
+  /** Directory images and files resolve against and must stay inside (defaults to cwd). */
   baseDir?: string;
-  /** Allow images from outside `baseDir`. */
+  /** Allow images and files from outside `baseDir`. */
   allowOutside?: boolean;
-  /** Image files named directly by the user (`--attach`). */
+  /** Files named directly by the user (`--attach`). */
   allowedPaths?: ReadonlyArray<string>;
   /** Let an edit remove attachments the remote text has (`--drop-attachments`). */
   dropAttachments?: boolean;
@@ -227,7 +227,7 @@ const richText = (
     baseDir: options?.baseDir ?? process.cwd(),
     allowOutside: options?.allowOutside,
     allowedPaths: options?.allowedPaths,
-    uploadImage: env.api.uploadImage,
+    uploadFile: env.api.uploadFile,
     existingHtml: existing?.html,
     subject: existing?.subject,
     dropAttachments: options?.dropAttachments,
@@ -578,7 +578,7 @@ export const add = (
     const assigneeId = input.assignee
       ? resolveAssignableUser(yield* ensureCache(env, false), input.assignee)
       : undefined;
-    // Images upload before the card exists, so a bad path leaves no half-made card.
+    // Images and files upload before the card exists, so a bad path leaves no half-made card.
     const description = yield* richText(env, convertDescription(cardDescription), input);
     const columns = yield* env.api.listColumns();
     const todoColumnId = resolveTodoColumnId(columns, env.config.flow.columns.todo);

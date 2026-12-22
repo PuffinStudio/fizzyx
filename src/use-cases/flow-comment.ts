@@ -1,4 +1,5 @@
 import { ATTACHMENT_SCHEME } from "./attachments";
+import { UPLOAD_SCHEME } from "./rich-text";
 
 export type StandardizedCommentKind = "done" | "blocked" | "unblocked" | "handoff" | "note";
 
@@ -42,6 +43,7 @@ const safeMarkdownUrl = (value: string): boolean => {
     normalized.startsWith("http://") ||
     normalized.startsWith("mailto:") ||
     normalized.startsWith(ATTACHMENT_SCHEME) ||
+    normalized.startsWith(UPLOAD_SCHEME) ||
     normalized.startsWith("/") ||
     normalized.startsWith("#") ||
     !normalized.match(/^[a-z][a-z0-9+.-]*:/)

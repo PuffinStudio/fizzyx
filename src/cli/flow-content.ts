@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { ConfigRepo, type ConfigRepository } from "../ports/config-repository";
 import type { Card, FlowCardLanguage } from "../domain/models";
 import { resolveDraftDirectory } from "../adapters/git-dev-state";
+import { escapeRemoteText } from "../use-cases/attachments";
 import { markdownishText } from "../use-cases/flow-card-content";
 
 export const FLOW_SKILL_FILE_PATH = join(".agents", "skills", "fizzyx", "SKILL.md");
@@ -116,13 +117,19 @@ export const createFlowDraft = (
   });
 
 export const createCardEditDraft = (card: Card): Effect.Effect<FlowDraftResult, Error> => {
-  const sections: string[] = [`# ${card.title}`, "## Tags"];
-  if (card.tags?.length) sections.push(...card.tags.map((tag) => `- ${tag}`));
+  // One line each: a line break in remote text would start a new part of the draft. A tag
+  // that is not shaped like one is read back as description, so it is escaped as well.
+  const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+  const sections: string[] = [`# ${oneLine(card.title)}`, "## Tags"];
+  if (card.tags?.length)
+    sections.push(...card.tags.map((tag) => `- ${escapeRemoteText(oneLine(tag))}`));
   const description = markdownishText(card.descriptionHtml || card.description || "");
   if (description) sections.push(description);
   sections.push(
     "## Steps",
-    ...(card.steps ?? []).map((step) => `- [${step.completed ? "x" : " "}] ${step.content}`),
+    ...(card.steps ?? []).map(
+      (step) => `- [${step.completed ? "x" : " "}] ${oneLine(step.content)}`,
+    ),
   );
   return writeDraft(`card-${card.number}`, sections.join("\n\n"));
 };
@@ -269,7 +276,7 @@ const getBuiltinWorkflow = (): string =>
     '- fizzyx flow edit <card> --desc <draft-file> [--title "<title>"] — edit using the same standard draft format and synchronize steps',
     '- fizzyx flow step add <card> "<text>" | rename <card> <n> "<text>" | remove <card> <n> — change one step without rewriting the description',
     "- fizzyx flow assign <card> <user> — assign after creation",
-    "- fizzyx flow comment <card> <body> — add a standardized note",
+    "- fizzyx flow comment <card> <body> [--attach <file>] — add a standardized note, with images or files (PDF, Office, ZIP, …)",
     "- fizzyx flow move <card> <column-id-or-name|maybe|not-now> — generic transition for custom boards and Fizzy system states",
     "- fizzyx flow start <card> — move to IN PROGRESS and self-assign",
     "- fizzyx flow review <card> — request review-ready state",

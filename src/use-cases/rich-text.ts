@@ -7,31 +7,61 @@ import {
   ATTACHMENT_SCHEME,
   attribute,
   escapeAttribute,
+  htmlText,
   resolveAttachmentReferences,
   unwrapAttachmentParagraphs,
   type ResolveOptions,
 } from "./attachments";
 
-export interface ImageFile {
+export interface UploadFile {
   filename: string;
   contentType: string;
   bytes: Uint8Array;
 }
 
 export interface RichTextOptions extends ResolveOptions {
-  /** Directory that relative image paths resolve against, and that images must stay inside. */
+  /** Directory that relative paths resolve against, and that images and files must stay inside. */
   baseDir: string;
-  /** Lets images come from anywhere, not just `baseDir` (explicit opt-in). */
+  /** Lets images and files come from anywhere, not just `baseDir` (explicit opt-in). */
   allowOutside?: boolean;
   /** Files the user named directly (e.g. `--attach`), allowed wherever they are. */
   allowedPaths?: ReadonlyArray<string>;
-  /** Uploads one image and returns the Action Text attachable sgid. */
-  uploadImage: (file: ImageFile) => Effect.Effect<string, ApiError>;
+  /** Uploads one image or file and returns the Action Text attachable sgid. */
+  uploadFile: (file: UploadFile) => Effect.Effect<string, ApiError>;
 }
 
-export const OUTSIDE_IMAGES_FLAG = "--allow-image-paths-outside";
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const OUTSIDE_FLAG = "--allow-image-paths-outside";
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
+
+/**
+ * `[name](attach:spec.docx)` uploads a file. An ordinary link never does: text written by
+ * others on a card can hold any link, and the CLI never prints this scheme from remote
+ * content (see `escapeRemoteText`).
+ */
+export const UPLOAD_SCHEME = "attach:";
+
+// The list keeps keys and `.env` files out. The type follows the extension, not the bytes: a `.doc` holding RTF or an `.xls` holding HTML is common.
+const OOXML = "application/vnd.openxmlformats-officedocument";
+const FILE_TYPES: ReadonlyMap<string, string> = new Map([
+  [".pdf", "application/pdf"],
+  [".doc", "application/msword"],
+  [".docx", `${OOXML}.wordprocessingml.document`],
+  [".xls", "application/vnd.ms-excel"],
+  [".xlsx", `${OOXML}.spreadsheetml.sheet`],
+  [".ppt", "application/vnd.ms-powerpoint"],
+  [".pptx", `${OOXML}.presentationml.presentation`],
+  // The types WPS Office registers for its own formats.
+  [".wps", "application/wps-office.wps"],
+  [".et", "application/wps-office.et"],
+  [".dps", "application/wps-office.dps"],
+  [".csv", "text/csv"],
+  [".txt", "text/plain"],
+  [".md", "text/markdown"],
+  [".zip", "application/zip"],
+]);
+
+const extension = (path: string): string => extname(path).toLowerCase();
 
 // Fizzy's editor (Lexxy) palette, in the editor's order: colour N is stored as
 // var(--highlight-N) / var(--highlight-bg-N), so it follows the light/dark theme
@@ -125,17 +155,37 @@ const readSmallFile = async (path: string): Promise<Uint8Array | undefined> => {
   const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.size > MAX_IMAGE_BYTES) return undefined;
+    if (!stat.isFile() || stat.size > MAX_UPLOAD_BYTES) return undefined;
     return new Uint8Array(await handle.readFile());
   } finally {
     await handle.close();
   }
 };
 
-// Markdown can come from anywhere, so an image path is a file read on the user's
-// behalf: it must be an image, inside the Markdown's directory (symlinks resolved)
-// unless the user opted out, and of a sane size — never a stray ~/.ssh key or .env.
-const readImages = (paths: ReadonlyArray<string>, options: RichTextOptions) =>
+interface LocalFile {
+  path: string;
+  /** Written as `![…](…)`; otherwise as an `attach:` link. */
+  image: boolean;
+}
+
+const extensionProblem = ({ path, image }: LocalFile): string | undefined => {
+  if (image) {
+    if (IMAGE_EXTENSIONS.has(extension(path))) return undefined;
+    const hint = FILE_TYPES.has(extension(path))
+      ? ` (attach a file with [name](${UPLOAD_SCHEME}path))`
+      : "";
+    return `not a .png, .jpg, .jpeg, .gif or .webp file: ${path}${hint}`;
+  }
+  return FILE_TYPES.has(extension(path))
+    ? undefined
+    : `not an image or a file type that can be attached (${[...FILE_TYPES.keys()].join(", ")}): ${path}`;
+};
+
+// Markdown can come from anywhere, so a path in it is a file read on the user's behalf:
+// it must be an image or a listed file type, inside the Markdown's directory (symlinks
+// resolved) unless the user opted out, and of a sane size — never a stray ~/.ssh key or
+// .env.
+const readLocalFiles = (sources: ReadonlyArray<LocalFile>, options: RichTextOptions) =>
   Effect.gen(function* () {
     const root = (yield* realpathOrUndefined(options.baseDir)) ?? options.baseDir;
     const allowed = new Set<string>();
@@ -144,21 +194,30 @@ const readImages = (paths: ReadonlyArray<string>, options: RichTextOptions) =>
       if (real) allowed.add(real);
     }
     const problems: string[] = [];
-    const files = new Map<string, ImageFile>();
-    for (const path of paths) {
-      if (!IMAGE_EXTENSIONS.has(extname(path).toLowerCase())) {
-        problems.push(`not a .png, .jpg, .jpeg, .gif or .webp file: ${path}`);
+    const files = new Map<string, UploadFile>();
+    for (const source of sources) {
+      const { path, image } = source;
+      const unsupported = extensionProblem(source);
+      if (unsupported) {
+        problems.push(unsupported);
         continue;
       }
+      const kind = image ? "image" : "file";
       const real = yield* realpathOrUndefined(path);
       if (!real) {
-        problems.push(`image not found: ${path}`);
+        problems.push(`${kind} not found: ${path}`);
         continue;
       }
       if (!options.allowOutside && !allowed.has(real) && !isInside(root, real)) {
         problems.push(
-          `image outside ${root}: ${path} (pass ${OUTSIDE_IMAGES_FLAG} to allow images from other directories)`,
+          `${kind} outside ${root}: ${path} (pass ${OUTSIDE_FLAG} to allow images and files from other directories)`,
         );
+        continue;
+      }
+      // An image is checked by its bytes; a file only has its name, so a link in the
+      // Markdown's directory such as notes.txt -> .env is judged by what it points at.
+      if (!image && !allowed.has(real) && !FILE_TYPES.has(extension(real))) {
+        problems.push(`symlink to a file type that cannot be attached: ${path}`);
         continue;
       }
       const bytes = yield* Effect.promise(() => readSmallFile(real));
@@ -166,7 +225,7 @@ const readImages = (paths: ReadonlyArray<string>, options: RichTextOptions) =>
         problems.push(`not a file or larger than 20 MB: ${path}`);
         continue;
       }
-      const contentType = sniffImageType(bytes);
+      const contentType = image ? sniffImageType(bytes) : FILE_TYPES.get(extension(path));
       if (!contentType) {
         problems.push(`not a PNG, JPEG, GIF or WebP image: ${path}`);
         continue;
@@ -179,29 +238,53 @@ const readImages = (paths: ReadonlyArray<string>, options: RichTextOptions) =>
     return files;
   });
 
-const attachmentTag = (sgid: string, file: ImageFile, caption: string): string =>
+const attachmentTag = (sgid: string, file: UploadFile, caption: string): string =>
   `<action-text-attachment sgid="${escapeAttribute(sgid)}" content-type="${file.contentType}" filename="${escapeAttribute(file.filename)}"${caption ? ` caption="${escapeAttribute(caption)}"` : ""}></action-text-attachment>`;
 
 const IMG = /<img\b[^>]*>/g;
 
-// Uploads every local `<img>` and swaps it for an Action Text attachment. All
-// files are read and checked before the first upload, so a typo fails fast.
-const embedLocalImages = (html: string, options: RichTextOptions) =>
-  Effect.gen(function* () {
-    const sources = [...html.matchAll(IMG)]
-      .map((match) => attribute(match[0], "src"))
-      .filter((src): src is string => Boolean(src) && !isRemote(src!));
-    if (sources.length === 0) return html;
+const LINK = /<a\b[^>]*>([\s\S]*?)<\/a>/g;
 
-    const paths = [...new Set(sources.map((src) => localPath(src, options.baseDir)))];
-    const files = yield* readImages(paths, options);
+// Uploads every local image, and every file an `attach:` link names, and swaps the tag for an
+// Action Text attachment. Everything is read and checked before the first upload, so a
+// typo fails fast.
+const embedLocalFiles = (html: string, options: RichTextOptions) =>
+  Effect.gen(function* () {
+    const localImage = (tag: string): string | undefined => {
+      const src = attribute(tag, "src");
+      return src && !isRemote(src) ? localPath(src, options.baseDir) : undefined;
+    };
+    const linkedFile = (link: string): string | undefined => {
+      const href = attribute(link.slice(0, link.indexOf(">") + 1), "href");
+      return href?.startsWith(UPLOAD_SCHEME)
+        ? localPath(href.slice(UPLOAD_SCHEME.length), options.baseDir)
+        : undefined;
+    };
+
+    const sources = new Map<string, LocalFile>();
+    const collect = (path: string | undefined, image: boolean) => {
+      if (path) sources.set(`${image}:${path}`, { path, image });
+    };
+    for (const [tag] of html.matchAll(IMG)) collect(localImage(tag), true);
+    for (const [link, inner] of html.matchAll(LINK)) {
+      const path = linkedFile(link);
+      if (path && /<(?:img|action-text-attachment)\b/i.test(inner!)) {
+        return yield* new ValidationError({
+          message: `an ${UPLOAD_SCHEME} link takes text, not an image: ${path}\nNothing was posted.`,
+        });
+      }
+      collect(path, false);
+    }
+    if (sources.size === 0) return html;
+
+    const files = yield* readLocalFiles([...sources.values()], options);
     const sgids = new Map<string, string>();
     for (const [path, file] of files) {
-      const sgid = yield* options.uploadImage(file).pipe(
+      const sgid = yield* options.uploadFile(file).pipe(
         Effect.mapError(
           (error) =>
             new ApiError({
-              message: `Image upload failed for ${path}: ${error.message}. Nothing was posted.`,
+              message: `Upload failed for ${path}: ${error.message}. Nothing was posted.`,
               status: error.status,
             }),
         ),
@@ -209,18 +292,35 @@ const embedLocalImages = (html: string, options: RichTextOptions) =>
       sgids.set(path, sgid);
     }
 
-    return html.replace(IMG, (tag) => {
-      const src = attribute(tag, "src");
-      if (!src || isRemote(src)) return tag;
-      const path = localPath(src, options.baseDir);
-      return attachmentTag(sgids.get(path)!, files.get(path)!, attribute(tag, "alt") ?? "");
-    });
+    return html
+      .replace(LINK, (link, inner: string) => {
+        const path = linkedFile(link);
+        if (!path) return link;
+        const file = files.get(path)!;
+        const text = htmlText(inner);
+        return attachmentTag(sgids.get(path)!, file, text === file.filename ? "" : text);
+      })
+      .replace(IMG, (tag) => {
+        const path = localImage(tag);
+        if (!path) return tag;
+        return attachmentTag(sgids.get(path)!, files.get(path)!, attribute(tag, "alt") ?? "");
+      });
   });
+
+/** Markdown that attaches one local file: an image, or an `attach:` link for any other file. */
+export const attachMarkdown = (path: string): string => {
+  // Encoded, so spaces and brackets in a file name survive the Markdown parser.
+  const url = resolve(path)
+    .split("/")
+    .map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29"))
+    .join("/");
+  return IMAGE_EXTENSIONS.has(extension(path)) ? `![](${url})` : `[](${UPLOAD_SCHEME}${url})`;
+};
 
 /**
  * Turns rendered Markdown HTML into what Fizzy stores: attachment references become the
- * attachments they name, `==highlight==` markup is applied, local images are uploaded.
- * References are checked first, so a refused edit uploads nothing.
+ * attachments they name, `==highlight==` markup is applied, local images and
+ * `attach:` files are uploaded. References are checked first, so a refused edit uploads nothing.
  */
 export const renderRichText = (
   html: string,
@@ -231,12 +331,14 @@ export const renderRichText = (
     catch: (error) =>
       error instanceof ValidationError ? error : new ValidationError({ message: String(error) }),
   }).pipe(
-    Effect.flatMap((highlighted) => embedLocalImages(highlighted, options)),
+    Effect.flatMap((highlighted) => embedLocalFiles(highlighted, options)),
     Effect.map(unwrapAttachmentParagraphs),
   );
 
-/** True when Markdown uses image, attachment or highlight syntax that needs rendering. */
+/** True when Markdown uses image, attachment, upload, escape or highlight syntax that needs rendering. */
 export const hasRichMarkdown = (markdown: string): boolean =>
   /!\[[^\]\n]*\]\([^)\s]+/.test(markdown) ||
   markdown.includes(`](${ATTACHMENT_SCHEME}`) ||
+  markdown.includes(`](${UPLOAD_SCHEME}`) ||
+  /\]\\[(:]|(?:\\[`~]){3}/.test(markdown) ||
   /(?<![\w=])==(?=\S)[^=\n]*?\S==(?![\w=])/.test(markdown);

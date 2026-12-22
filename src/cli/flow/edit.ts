@@ -72,7 +72,7 @@ export const flowEditCmd = Command.make(
     title: Flag.string("title").pipe(Flag.withDescription("New card title"), Flag.optional),
     desc: Flag.string("desc").pipe(
       Flag.withDescription(
-        "New description file path ('-' for stdin); supports ![caption](image.png) uploads, ==highlights== and the fizzy-attachment: references printed by --draft",
+        "New description file path ('-' for stdin); supports ![caption](image.png) and [name](attach:spec.docx) uploads, ==highlights== and the fizzy-attachment: references printed by --draft",
       ),
       Flag.optional,
     ),
@@ -81,7 +81,7 @@ export const flowEditCmd = Command.make(
     ),
     allowOutside: Flag.boolean("allow-image-paths-outside").pipe(
       Flag.withDescription(
-        "Allow Markdown images from outside the Markdown file's directory (or cwd for stdin)",
+        "Allow Markdown images and attach: files from outside the Markdown file's directory (or cwd for stdin)",
       ),
     ),
     dropAttachments: Flag.boolean("drop-attachments").pipe(

@@ -10,6 +10,8 @@ export interface FakeBoard {
   comments: Array<{ card: number; body: string }>;
   closed: number[];
   patchedSteps: string[];
+  /** Files uploaded through the direct-upload endpoint. */
+  uploads: Array<{ filename: string; contentType: string; bytes: number }>;
   /** Every write the CLI made to a card or its steps, in order. */
   writes: Array<{ method: string; path: string; body: unknown }>;
   run: (
@@ -41,6 +43,7 @@ export const startFakeBoard = (input: {
   const closed: number[] = [];
   const patchedSteps: string[] = [];
   const writes: FakeBoard["writes"] = [];
+  const uploads: FakeBoard["uploads"] = [];
 
   const api = Bun.serve({
     port: 0,
@@ -69,6 +72,19 @@ export const startFakeBoard = (input: {
       if (cardMatch && req.method === "PATCH") {
         writes.push({ method: "PATCH", path, body: await req.json() });
         return Response.json({});
+      }
+      if (path === "/1/rails/active_storage/direct_uploads" && req.method === "POST") {
+        const { blob } = (await req.json()) as { blob: Record<string, string> };
+        uploads.push({ filename: blob.filename!, contentType: blob.content_type!, bytes: -1 });
+        return Response.json({
+          attachable_sgid: `sgid-${uploads.length}`,
+          direct_upload: { url: `/disk/${uploads.length}`, headers: {} },
+        });
+      }
+      const disk = path.match(/^\/disk\/(\d+)$/);
+      if (disk && req.method === "PUT") {
+        uploads[Number(disk[1]) - 1]!.bytes = (await req.arrayBuffer()).byteLength;
+        return new Response(null, { status: 204 });
       }
       const sub = path.match(
         /^\/1\/cards\/(\d+)\/(comments\.json|closure\.json|steps(?:\.json|\/.+))$/,
@@ -114,6 +130,7 @@ export const startFakeBoard = (input: {
     closed,
     patchedSteps,
     writes,
+    uploads,
     run: async (args, options) => {
       const proc = Bun.spawn(["bun", "run", entry, ...args], {
         cwd: options?.cwd ?? projectDir,

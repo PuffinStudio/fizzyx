@@ -1,5 +1,5 @@
 import type { Card } from "../domain/models";
-import { hasAttachments, maskAttachments } from "./attachments";
+import { escapeRemoteText, hasAttachments, maskAttachments } from "./attachments";
 import { hasRichMarkdown } from "./rich-text";
 
 export interface ParsedTemplateDescription {
@@ -48,6 +48,7 @@ export const parseDoneWhen = (description: string): FlowContentStep[] =>
 export const normalizeStepContent = (value: string): string => {
   return decodeTextEntities(
     value
+      .replace(/\]\\(?=[(:])/g, "]")
       .replace(/`([^`]+)`/g, "$1")
       .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
@@ -75,8 +76,20 @@ export const parseTemplateDescription = (description: string): ParsedTemplateDes
   let section: "card" | "tags" | "steps" = "card";
   let sawTags = false;
   let sawTemplate = false;
+  let fence: string | undefined;
 
   for (const line of lines) {
+    // A heading inside a code block is code; splitting there would tear the block open.
+    const run = /^ {0,3}(`{3,}(?!.*`)|~{3,})(.*)$/.exec(line);
+    const inFence = fence !== undefined || run !== null;
+    if (fence === undefined) fence = run?.[1];
+    else if (run?.[1]!.startsWith(fence) && run[2]!.trim() === "") fence = undefined;
+    if (inFence) {
+      (section === "steps" ? templateLines : cardLines).push(line);
+      if (section === "tags") section = "card";
+      continue;
+    }
+
     if (/^##\s+Tags\s*$/i.test(line)) {
       section = "tags";
       sawTags = true;
@@ -149,6 +162,7 @@ const PRE_BLOCK = /<pre\b([^>]*)>([\s\S]*?)<\/pre>/gi;
 // text, a line starting with `-` or `#` would come back as a list or a heading.
 const maskCodeBlocks = (html: string): { html: string; restore: (text: string) => string } => {
   const blocks: string[] = [];
+  const mark = crypto.randomUUID();
   const masked = html.replace(PRE_BLOCK, (_, attributes: string, inner: string) => {
     const language =
       /\blanguage-([\w+#.-]+)/.exec(inner.match(/^\s*<code\b[^>]*>/i)?.[0] ?? "")?.[1] ??
@@ -164,18 +178,25 @@ const maskCodeBlocks = (html: string): { html: string; restore: (text: string) =
       Math.max(3, ...(code.match(/`+/g) ?? []).map((run) => run.length + 1)),
     );
     blocks.push(`${fence}${language}\n${code}\n${fence}`);
-    return `\nC${blocks.length - 1}\n`;
+    return `\n${mark}:${blocks.length - 1};\n`;
   });
   return {
     html: masked,
     restore: (text) =>
-      text.replace(/[ \t]*C(\d+)[ \t]*/g, (_, index: string) => blocks[Number(index)]!),
+      // Always on lines of its own: after a list bullet or heading marker the fence would
+      // not hold, and the code in it would be read as Markdown.
+      text.replace(
+        new RegExp(`(^|\\n)?[ \\t]*${mark}:(\\d+);[ \\t]*(?=(\\n|$)?)`, "g"),
+        (_, start: string | undefined, index: string, end: string | undefined) =>
+          `${start ?? "\n"}${blocks[Number(index)]!}${end === undefined ? "\n" : ""}`,
+      ),
   };
 };
 
 /**
  * Rich-text HTML as Markdown that `flow edit --desc` accepts back: attachments come out
- * as `fizzy-attachment:` references and code blocks as fenced blocks.
+ * as `fizzy-attachment:` references, code blocks as fenced blocks, and everything else as
+ * text that cannot turn into a link or an image.
  */
 export const markdownishText = (value: string): string => {
   const code = maskCodeBlocks(value);
@@ -184,25 +205,27 @@ export const markdownishText = (value: string): string => {
 };
 
 const plainMarkdownText = (value: string): string =>
-  decodeTextEntities(
-    value
-      .replace(/<\/li>\s+(?=<li\b)/gi, "</li>")
-      .replace(
-        /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi,
-        (_, text: string) => `\n## ${stripTaskListHtmlText(text).trim()}\n`,
-      )
-      .replace(
-        /<li[^>]*>([\s\S]*?)<\/li>/gi,
-        (_, text: string) => `\n- ${stripTaskListHtmlText(text).trim()}`,
-      )
-      .replace(
-        /<p[^>]*>([\s\S]*?)<\/p>/gi,
-        (_, text: string) => `\n${stripTaskListHtmlText(text).trim()}\n`,
-      )
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<[^>]*>/g, "")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim(),
+  escapeRemoteText(
+    decodeTextEntities(
+      value
+        .replace(/<\/li>\s+(?=<li\b)/gi, "</li>")
+        .replace(
+          /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi,
+          (_, text: string) => `\n## ${stripTaskListHtmlText(text).trim()}\n`,
+        )
+        .replace(
+          /<li[^>]*>([\s\S]*?)<\/li>/gi,
+          (_, text: string) => `\n- ${stripTaskListHtmlText(text).trim()}`,
+        )
+        .replace(
+          /<p[^>]*>([\s\S]*?)<\/p>/gi,
+          (_, text: string) => `\n${stripTaskListHtmlText(text).trim()}\n`,
+        )
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<[^>]*>/g, "")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim(),
+    ),
   );
 
 const parseDescriptionSections = (value: string): DescriptionSections => {
