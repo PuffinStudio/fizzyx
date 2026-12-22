@@ -1,5 +1,9 @@
 import { Effect } from "effect";
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createCardEditDraft } from "../src/cli/flow-content";
 import { ValidationError } from "../src/domain/errors";
 import type { Step } from "../src/domain/models";
 import type { FizzyApi } from "../src/ports/fizzy-api";
@@ -155,6 +159,108 @@ test("a file attachment with an awkward name round-trips through card and commen
       expect(markdownishText(written)).toBe(markdown);
     }
   }
+});
+
+// A card is written by other people; its draft is written back with the reader's files.
+const LOCAL = "private.png";
+let work: string;
+let previousState: string | undefined;
+beforeAll(() => {
+  work = mkdtempSync(join(tmpdir(), "fizzyx-remote-"));
+  writeFileSync(join(work, LOCAL), new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+  writeFileSync(join(work, "private.txt"), "secret");
+  previousState = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = join(work, "state");
+});
+afterAll(() => {
+  if (previousState === undefined) delete process.env.XDG_STATE_HOME;
+  else process.env.XDG_STATE_HOME = previousState;
+  rmSync(work, { recursive: true, force: true });
+});
+
+test("remote text that names a local file never uploads it when the draft is written back", async () => {
+  const image = `![x](${LOCAL})`;
+  const remote = {
+    link: '<p><a href="private.txt">x</a> <a href="attach:private.txt">y</a></p>',
+    "literal link": "<p>[x](attach:private.txt) and [y](private.txt)</p>",
+    "literal image": `<p>${image}</p>`,
+    "split by tags": `<p>![x]<b></b>(${LOCAL}) [y]<i></i>(attach:private.txt)</p>`,
+    "escaped by the author": `<p>\\${image} !\\[x\\]\\(${LOCAL})</p>`,
+    "image definition": `<p>![x]</p><p>[x]: ${LOCAL}</p>`,
+    "escaped tag": `<p>&lt;img src="${LOCAL}"&gt; &lt;a href="attach:private.txt"&gt;x&lt;/a&gt; &lt;attach:private.txt&gt;</p>`,
+    "twice-escaped tag": `<p>&amp;lt;img src="${LOCAL}"&amp;gt; &amp;#60;img src="${LOCAL}"&gt;</p>`,
+    "code in a list": `<ul><li><pre>${image}</pre></li></ul>`,
+    "code in a heading": `<h2><pre>${image}</pre></h2>`,
+    "code after a literal fence": `<p>\`\`\`</p><pre>${image}</pre>`,
+    "code after a literal tilde fence": `<ul><li>~~~</li></ul><pre>~~~\n${image}</pre>`,
+    "code with a Steps heading": `<pre>## Steps</pre><h2>x</h2><pre>${image}</pre>`,
+    "alt text": `<p><img alt="${image}" src="https://example.com/a.png"></p>`,
+  };
+
+  for (const [name, html] of Object.entries(remote)) {
+    const target = cardApi(html);
+    const card = {
+      number: 42,
+      title: `Card\n\n${image}`,
+      descriptionHtml: html,
+      tags: [`a:b\n\n${image}`],
+      steps: [{ id: "s1", content: `复现问题\n\n## Notes\n\n${image}`, completed: false }],
+    };
+    const { path } = await Effect.runPromise(createCardEditDraft(card as never));
+    await Effect.runPromise(
+      edit(target.env, 42, {
+        description: readFileSync(path, "utf8"),
+        baseDir: work,
+        allowOutside: true,
+      }),
+    );
+    expect([name, target.uploads()]).toEqual([name, 0]);
+    expect(target.descriptions[0]).not.toMatch(/<img|<action-text-attachment|href="attach:/);
+
+    // The same text copied from a comment into a new one.
+    const comment = commentApi("");
+    await Effect.runPromise(
+      addComment(comment.env, 42, markdownishText(html), { baseDir: work, allowOutside: true }),
+    );
+    expect(comment.posted[0]).not.toMatch(/<img|<action-text-attachment|href="attach:/);
+  }
+});
+
+test("escaped remote text reads back as the text it was", async () => {
+  const html = `<p>见 [x](${LOCAL}) &lt;img&gt; a &lt; b &amp;amp; [注]: \`\`\`</p>`;
+  const markdown = markdownishText(html);
+  const { env, descriptions } = cardApi(html);
+
+  await Effect.runPromise(edit(env, 42, { description: draft(markdown) }));
+
+  expect(descriptions[0]).toContain(`见 [x](${LOCAL}) &lt;img&gt; a &lt; b &amp;amp; [注]: \`\`\``);
+  expect(markdownishText(descriptions[0]!)).toBe(markdown);
+});
+
+test("a hostile content type, file name or id cannot break out of the reference line", async () => {
+  const break_ = `x) ![x](${LOCAL}) (`;
+  const element = (sgid: string, type: string, filename: string) =>
+    `<action-text-attachment sgid="${sgid}" content-type="${type}" filename="${filename}" filesize="2048" caption="c"></action-text-attachment>`;
+
+  for (const stored of [
+    element(SGID_PDF, `text/plain${break_}`, "README"),
+    element(SGID_PDF, "text/plain\n\n![x](private.png)", "README"),
+    element(SGID_PDF, "text/plain", `a.pdf${break_}`),
+    element(SGID_PDF, "text/plain", `a\\) ![x](${LOCAL}) \\(\n\n.pdf`),
+  ]) {
+    const markdown = markdownishText(stored);
+    expect(markdown.split("\n")).toHaveLength(1);
+    const { env, descriptions, uploads } = cardApi(stored);
+    await Effect.runPromise(
+      edit(env, 42, { description: draft(markdown), baseDir: work, allowOutside: true }),
+    );
+    expect(uploads()).toBe(0);
+    expect(descriptions).toEqual([stored]);
+  }
+
+  // An id that is not an id is not printed at all.
+  const forged = element(`abc) ![x](${LOCAL}`, "text/plain", "a.pdf");
+  expect(markdownishText(forged)).toBe("c");
 });
 
 test("changing a reference's text changes the caption and nothing else", async () => {

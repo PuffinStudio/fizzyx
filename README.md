@@ -65,7 +65,7 @@ Comments (`flow comment`, including `--edit`) and card descriptions (`flow creat
 ```markdown
 ![Cart recommendations](shots/cart.png)
 
-[Client feedback](docs/feedback.docx)
+[Client feedback](attach:docs/feedback.docx)
 
 Answer: ==A== yellow highlight (Fizzy's default)
 Decision: ==ship Friday=={green} coloured highlight
@@ -73,12 +73,12 @@ Confirmed: ==A=={text:red} coloured text, as the Fizzy editor's text colour
 ```
 
 - A local image (`png`, `jpg`/`jpeg`, `gif`, `webp`) is uploaded to Fizzy and embedded as an attachment; the alt text becomes its caption. Paths resolve relative to the Markdown file, or to the current directory for `-`/stdin and inline bodies. Encode spaces as `%20`. `http(s)` images are left untouched.
-- A link to a local file attaches the file: `pdf`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`, `wps`, `et`, `dps`, `csv`, `txt`, `md`, `zip`. Paths resolve as for images. The file keeps its name; link text that differs from the name becomes its caption. Every other link stays a link: web URLs, other file types, and a path with an anchor (`docs/guide.md#setup`, the way to link to a Markdown file without attaching it). `![…](…)` is for images only.
+- `[name](attach:<path>)` uploads a local file as an attachment: `pdf`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`, `wps`, `et`, `dps`, `csv`, `txt`, `md`, `zip`. Paths resolve as for images. The file keeps its name; link text that differs from the name becomes its caption. A link without `attach:` is never uploaded. `![…](…)` is for images only.
 - `--attach <file>` appends an image or a file of these types to a comment without editing the Markdown.
-- Images and linked files must stay inside the Markdown file's directory (or the current directory for `-`/stdin and inline bodies), after resolving `..` and symlinks, must be of a listed type (an image also by its content), and must be at most 20 MB, so Markdown from elsewhere cannot upload `~/.ssh` keys or `.env` files. Pass `--allow-image-paths-outside` to use images and files from other directories (for example with `flow edit --draft`, whose drafts live outside the worktree). Files named with `--attach` are always allowed.
+- Images and `attach:` files must stay inside the Markdown file's directory (or the current directory for `-`/stdin and inline bodies), after resolving `..` and symlinks, must be of a listed type (an image also by its content), and must be at most 20 MB, so Markdown from elsewhere cannot upload `~/.ssh` keys or `.env` files. Pass `--allow-image-paths-outside` to use images and files from other directories (for example with `flow edit --draft`, whose drafts live outside the worktree). Files named with `--attach` are always allowed.
 - Every file is checked before anything is uploaded or posted: a refused or missing file fails the command and nothing is posted.
 - Colours: `yellow`, `orange`, `red`, `magenta`, `purple`, `blue`, `green`, `sand`, `gray`. `{colour}` sets the highlight background, `{text:colour}` sets the text colour. They are written as the same `<mark>` markup the Fizzy editor stores, so they render in light and dark themes and stay editable in Fizzy. Highlights are not applied inside code.
-- Highlights, links, bold/italic, inline code and heading levels already on a card are not carried into `flow show` output or a `flow edit --draft` draft, which are plain Markdown text; re-add them in the draft before applying it. Attachments and code blocks are carried (see below).
+- Highlights, links, bold/italic, inline code and heading levels already on a card are not carried into `flow show` output or a `flow edit --draft` draft, which are plain Markdown text; re-add them in the draft before applying it. Attachments and code blocks are carried (see below). Remote text that looks like a link, image, HTML tag or code fence is printed escaped (`[x]\(y)`, `&lt;img`), so writing a draft back never uploads a local file that someone else's text names.
 
 ### Attachments already on a card
 

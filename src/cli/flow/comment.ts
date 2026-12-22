@@ -72,7 +72,7 @@ export const flowCommentCmd = Command.make(
     body: Argument.string("body").pipe(Argument.withDescription("Comment text"), Argument.optional),
     bodyFile: Flag.string("body-file").pipe(
       Flag.withDescription(
-        "Markdown comment file path ('-' for stdin). ![caption](shot.png) uploads a local image and [name](spec.docx) attaches a local file (paths relative to the Markdown file); ==text==, ==text=={red} and ==text=={text:red} highlight",
+        "Markdown comment file path ('-' for stdin). ![caption](shot.png) uploads a local image and [name](attach:spec.docx) attaches a local file (paths relative to the Markdown file); ==text==, ==text=={red} and ==text=={text:red} highlight",
       ),
       Flag.optional,
     ),
@@ -91,7 +91,7 @@ export const flowCommentCmd = Command.make(
     ),
     allowOutside: Flag.boolean("allow-image-paths-outside").pipe(
       Flag.withDescription(
-        "Allow Markdown images and linked files from outside the Markdown file's directory (or cwd for stdin)",
+        "Allow Markdown images and attach: files from outside the Markdown file's directory (or cwd for stdin)",
       ),
     ),
     dropAttachments: Flag.boolean("drop-attachments").pipe(
@@ -104,6 +104,6 @@ export const flowCommentCmd = Command.make(
   handleComment,
 ).pipe(
   Command.withDescription(
-    "Add or edit a Markdown comment on a card; local images and linked files upload as attachments",
+    "Add or edit a Markdown comment on a card; local images and attach: files upload as attachments",
   ),
 );

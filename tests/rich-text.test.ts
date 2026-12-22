@@ -140,12 +140,12 @@ test("images outside the Markdown directory or without an image extension are re
   expect(uploads.map((file) => file.filename)).toEqual(["secret.png"]);
 });
 
-test("a link to a local file attaches it with its type and name; other links stay links", async () => {
+test("an attach: link uploads the file with its type and name; other links stay links", async () => {
   const dir = tempDir();
   mkdirSync(join(dir, "docs"));
   writeFileSync(join(dir, "docs", "客户反馈 (1).doc"), "word");
   writeFileSync(join(dir, "报价.XLSX"), "sheet");
-  writeFileSync(join(dir, "main.ts"), "code");
+  writeFileSync(join(dir, "客户.doc"), "not named by attach:");
   const { api, uploads, posted } = fakeApi();
 
   await Effect.runPromise(
@@ -153,11 +153,11 @@ test("a link to a local file attaches it with its type and name; other links sta
       env(api),
       7,
       [
-        "[第三次 **反馈**](docs/客户反馈%20(1).doc)",
+        "[第三次 **反馈**](attach:docs/客户反馈%20(1).doc)",
         "",
-        "[报价.XLSX](./报价.XLSX)",
+        "[报价.XLSX](attach:./报价.XLSX)",
         "",
-        "[code](main.ts) [web](https://example.com/a.pdf) [part](docs/a.md#top) `[x](missing.pdf)`",
+        "[code](客户.doc) [web](https://example.com/a.pdf) `[x](attach:missing.pdf)`",
       ].join("\n"),
       { baseDir: dir, noPrefix: true },
     ),
@@ -171,12 +171,12 @@ test("a link to a local file attaches it with its type and name; other links sta
     [
       '<action-text-attachment sgid="sgid-1" content-type="application/msword" filename="客户反馈 (1).doc" caption="第三次 反馈"></action-text-attachment>',
       '<action-text-attachment sgid="sgid-2" content-type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" filename="报价.XLSX"></action-text-attachment>',
-      '<p><a href="main.ts">code</a> <a href="https://example.com/a.pdf">web</a> <a href="docs/a.md#top">part</a> <code>[x](missing.pdf)</code></p>',
+      '<p><a href="%E5%AE%A2%E6%88%B7.doc">code</a> <a href="https://example.com/a.pdf">web</a> <code>[x](attach:missing.pdf)</code></p>',
     ].join("\n"),
   ]);
 });
 
-test("a card description whose only markup is a file link still attaches the file", async () => {
+test("a card description whose only markup is an attach: link still attaches the file", async () => {
   const dir = tempDir();
   writeFileSync(join(dir, "spec.pdf"), "%PDF-1.7");
   const { api, uploads } = fakeApi();
@@ -202,7 +202,11 @@ test("a card description whose only markup is a file link still attaches the fil
         cacheRepo: { write: () => Effect.succeed(undefined) },
         api,
       } as never,
-      { title: "New", description: "[spec](spec.pdf)\n\n## Steps\n\n- [ ] Read", baseDir: dir },
+      {
+        title: "New",
+        description: "[spec](attach:spec.pdf)\n\n## Steps\n\n- [ ] Read",
+        baseDir: dir,
+      },
     ),
   );
 
@@ -227,7 +231,7 @@ test("a missing, outside or disguised file is refused before any upload or post"
       addComment(
         env(api),
         7,
-        "[a](ok.docx) [b](gone.pdf) [c](../contract.pdf) [d](readme.txt) ![e](ok.docx)",
+        "[a](attach:ok.docx) [b](attach:gone.pdf) [c](attach:../contract.pdf) [d](attach:readme.txt) ![e](ok.docx)",
         { baseDir: dir },
       ),
     ),
@@ -246,7 +250,7 @@ test("a missing, outside or disguised file is refused before any upload or post"
   expect(posted).toEqual([]);
 
   await Effect.runPromise(
-    addComment(env(api), 7, "[c](../contract.pdf)", { baseDir: dir, allowOutside: true }),
+    addComment(env(api), 7, "[c](attach:../contract.pdf)", { baseDir: dir, allowOutside: true }),
   );
   expect(uploads.map((file) => file.filename)).toEqual(["contract.pdf"]);
 });

@@ -34,9 +34,14 @@ const OUTSIDE_FLAG = "--allow-image-paths-outside";
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 
-// Files that a link attaches. The list is what tells `[spec](spec.docx)` (upload it) from
-// `[code](src/main.ts)` (a link), and it keeps keys and `.env` files out. The type follows
-// the extension, not the bytes: a `.doc` holding RTF or an `.xls` holding HTML is common.
+/**
+ * `[name](attach:spec.docx)` uploads a file. An ordinary link never does: text written by
+ * others on a card can hold any link, and the CLI never prints this scheme from remote
+ * content (see `escapeRemoteText`).
+ */
+export const UPLOAD_SCHEME = "attach:";
+
+// The list keeps keys and `.env` files out. The type follows the extension, not the bytes: a `.doc` holding RTF or an `.xls` holding HTML is common.
 const OOXML = "application/vnd.openxmlformats-officedocument";
 const FILE_TYPES: ReadonlyMap<string, string> = new Map([
   [".pdf", "application/pdf"],
@@ -126,9 +131,6 @@ const sniffImageType = (bytes: Uint8Array): string | undefined => {
 
 const isRemote = (src: string): boolean => /^(?:https?:|data:)/i.test(src) || src.startsWith("//");
 
-// Any scheme, a protocol-relative URL or an in-page anchor: never a local file.
-const isLinkElsewhere = (href: string): boolean => /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href);
-
 const localPath = (src: string, baseDir: string): string => {
   let decoded = src;
   try {
@@ -162,7 +164,7 @@ const readSmallFile = async (path: string): Promise<Uint8Array | undefined> => {
 
 interface LocalFile {
   path: string;
-  /** Written as `![…](…)`; otherwise as a link. */
+  /** Written as `![…](…)`; otherwise as an `attach:` link. */
   image: boolean;
 }
 
@@ -170,7 +172,7 @@ const extensionProblem = ({ path, image }: LocalFile): string | undefined => {
   if (image) {
     if (IMAGE_EXTENSIONS.has(extension(path))) return undefined;
     const hint = FILE_TYPES.has(extension(path))
-      ? " (attach a file with a link: [name](path), without the !)"
+      ? ` (attach a file with [name](${UPLOAD_SCHEME}path))`
       : "";
     return `not a .png, .jpg, .jpeg, .gif or .webp file: ${path}${hint}`;
   }
@@ -243,26 +245,20 @@ const IMG = /<img\b[^>]*>/g;
 
 const LINK = /<a\b[^>]*>([\s\S]*?)<\/a>/g;
 
-// Uploads every local image, and every file a link points at, and swaps the tag for an
+// Uploads every local image, and every file an `attach:` link names, and swaps the tag for an
 // Action Text attachment. Everything is read and checked before the first upload, so a
 // typo fails fast.
 const embedLocalFiles = (html: string, options: RichTextOptions) =>
   Effect.gen(function* () {
-    const named = new Set((options.allowedPaths ?? []).map((path) => resolve(path)));
-
     const localImage = (tag: string): string | undefined => {
       const src = attribute(tag, "src");
       return src && !isRemote(src) ? localPath(src, options.baseDir) : undefined;
     };
-    // A link is an upload when it names a file type on the list. Any other link stays a
-    // link, unless the user named the file with --attach: then it is checked and refused.
-    const linkedFile = (link: string, inner: string): string | undefined => {
+    const linkedFile = (link: string): string | undefined => {
       const href = attribute(link.slice(0, link.indexOf(">") + 1), "href");
-      if (!href || isLinkElsewhere(href)) return undefined;
-      // A link around an image shows the image; replacing it would lose that.
-      if (/<(?:img|action-text-attachment)\b/i.test(inner)) return undefined;
-      const path = localPath(href, options.baseDir);
-      return FILE_TYPES.has(extension(path)) || named.has(path) ? path : undefined;
+      return href?.startsWith(UPLOAD_SCHEME)
+        ? localPath(href.slice(UPLOAD_SCHEME.length), options.baseDir)
+        : undefined;
     };
 
     const sources = new Map<string, LocalFile>();
@@ -270,7 +266,15 @@ const embedLocalFiles = (html: string, options: RichTextOptions) =>
       if (path) sources.set(`${image}:${path}`, { path, image });
     };
     for (const [tag] of html.matchAll(IMG)) collect(localImage(tag), true);
-    for (const [link, inner] of html.matchAll(LINK)) collect(linkedFile(link, inner!), false);
+    for (const [link, inner] of html.matchAll(LINK)) {
+      const path = linkedFile(link);
+      if (path && /<(?:img|action-text-attachment)\b/i.test(inner!)) {
+        return yield* new ValidationError({
+          message: `an ${UPLOAD_SCHEME} link takes text, not an image: ${path}\nNothing was posted.`,
+        });
+      }
+      collect(path, false);
+    }
     if (sources.size === 0) return html;
 
     const files = yield* readLocalFiles([...sources.values()], options);
@@ -290,7 +294,7 @@ const embedLocalFiles = (html: string, options: RichTextOptions) =>
 
     return html
       .replace(LINK, (link, inner: string) => {
-        const path = linkedFile(link, inner);
+        const path = linkedFile(link);
         if (!path) return link;
         const file = files.get(path)!;
         const text = htmlText(inner);
@@ -303,21 +307,20 @@ const embedLocalFiles = (html: string, options: RichTextOptions) =>
       });
   });
 
-/** Markdown that attaches one local file: an image, or a link for any other file. */
+/** Markdown that attaches one local file: an image, or an `attach:` link for any other file. */
 export const attachMarkdown = (path: string): string => {
   // Encoded, so spaces and brackets in a file name survive the Markdown parser.
   const url = resolve(path)
     .split("/")
     .map((part) => encodeURIComponent(part).replace(/\(/g, "%28").replace(/\)/g, "%29"))
     .join("/");
-  return `${IMAGE_EXTENSIONS.has(extension(path)) ? "!" : ""}[](${url})`;
+  return IMAGE_EXTENSIONS.has(extension(path)) ? `![](${url})` : `[](${UPLOAD_SCHEME}${url})`;
 };
 
 /**
  * Turns rendered Markdown HTML into what Fizzy stores: attachment references become the
  * attachments they name, `==highlight==` markup is applied, local images and
- * linked files are uploaded.
- * References are checked first, so a refused edit uploads nothing.
+ * `attach:` files are uploaded. References are checked first, so a refused edit uploads nothing.
  */
 export const renderRichText = (
   html: string,
@@ -332,15 +335,10 @@ export const renderRichText = (
     Effect.map(unwrapAttachmentParagraphs),
   );
 
-// A link to a local file on the list: `](spec.docx)`, `](<my spec.docx>)`.
-const FILE_LINK = new RegExp(
-  `\\]\\((?!<?(?:[a-z][a-z0-9+.-]*:|//))(?:<[^>\\n]*|\\S*)(?:${[...FILE_TYPES.keys()].map((ext) => `\\${ext}`).join("|")})>?[)\\s]`,
-  "i",
-);
-
-/** True when Markdown uses image, attachment, file link or highlight syntax that needs rendering. */
+/** True when Markdown uses image, attachment, upload, escape or highlight syntax that needs rendering. */
 export const hasRichMarkdown = (markdown: string): boolean =>
   /!\[[^\]\n]*\]\([^)\s]+/.test(markdown) ||
   markdown.includes(`](${ATTACHMENT_SCHEME}`) ||
-  FILE_LINK.test(markdown) ||
+  markdown.includes(`](${UPLOAD_SCHEME}`) ||
+  /\]\\[(:]|(?:\\[`~]){3}/.test(markdown) ||
   /(?<![\w=])==(?=\S)[^=\n]*?\S==(?![\w=])/.test(markdown);

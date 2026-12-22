@@ -78,7 +78,7 @@ export const flowCreateCmd = Command.make(
     ),
     desc: Flag.string("desc").pipe(
       Flag.withDescription(
-        "Description file path ('-' for stdin); supports ![caption](image.png) and [name](spec.docx) uploads and ==highlights==",
+        "Description file path ('-' for stdin); supports ![caption](image.png) and [name](attach:spec.docx) uploads and ==highlights==",
       ),
       Flag.optional,
     ),
@@ -93,7 +93,7 @@ export const flowCreateCmd = Command.make(
     ),
     allowOutside: Flag.boolean("allow-image-paths-outside").pipe(
       Flag.withDescription(
-        "Allow Markdown images and linked files from outside the Markdown file's directory (or cwd for stdin)",
+        "Allow Markdown images and attach: files from outside the Markdown file's directory (or cwd for stdin)",
       ),
     ),
     json: Flag.boolean("json").pipe(Flag.withDescription("Print the result as JSON")),

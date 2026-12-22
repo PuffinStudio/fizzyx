@@ -26,6 +26,7 @@ export interface Attachment {
   text: string;
 }
 
+const MIME_TYPE = /^[\w.+-]+\/[\w.+-]+$/;
 const ELEMENT = /<action-text-attachment\b[^>]*>(?:[\s\S]*?<\/action-text-attachment>)?/gi;
 const OPEN_TAG = /^<action-text-attachment\b[^>]*>/i;
 // A signed global id is base64 (standard or URL-safe) plus a `--` signature.
@@ -51,12 +52,27 @@ export const attribute = (tag: string, name: string): string | undefined => {
 export const htmlText = (html: string): string =>
   decodeEntities(html.replace(/<[^>]*>/g, "")).trim();
 
+/**
+ * Remote plain text as Markdown that stays text. Cards and comments are written by other
+ * people, and a draft made from one is written back with the reader's file access: text
+ * such as `![x](private.png)` or `<img src="private.png">` must not come alive in it.
+ * Only what can start a link, image, link definition, tag or code fence is escaped, so
+ * ordinary text reads as it was written.
+ */
+export const escapeRemoteText = (text: string): string =>
+  text
+    .replace(/&(?=#?\w+;)/g, "&amp;")
+    .replace(/<(?=[a-z/!?])/gi, "&lt;")
+    .replace(/\](?=[(:])/g, "]\\")
+    .replace(/`{3,}|~{3,}/g, (run) => run.replace(/./g, "\\$&"));
+
 const isImage = (attachment: Pick<Attachment, "contentType">): boolean =>
   /^image\//i.test(attachment.contentType ?? "");
 
 const parseAttachment = (element: string): Attachment => {
   const openTag = element.match(OPEN_TAG)![0];
   const contentType = attribute(openTag, "content-type");
+  const sgid = attribute(openTag, "sgid");
   const filename = attribute(openTag, "filename");
   const caption = attribute(openTag, "caption");
   const inner = decodeEntities(
@@ -72,7 +88,8 @@ const parseAttachment = (element: string): Attachment => {
     ? (caption ?? "")
     : caption || filename || inner || "attachment";
   return {
-    sgid: attribute(openTag, "sgid") || undefined,
+    // One that is not shaped like an id cannot be printed as a reference, or read back.
+    sgid: sgid && SGID.test(sgid) ? sgid : undefined,
     contentType,
     filename,
     filesize: Number(attribute(openTag, "filesize")) || undefined,
@@ -102,7 +119,7 @@ const escapeMarkdownText = (value: string): string =>
 // A remote image has no record to point at; its URL is the whole of it.
 const remoteImageUrl = (attachment: Attachment): string | undefined => {
   const url = attribute(attachment.openTag, "url");
-  return url && isImage(attachment) && /^https?:\/\/[^\s()]+$/.test(url) ? url : undefined;
+  return url && isImage(attachment) && /^https?:\/\/[^\s()<>\\]+$/.test(url) ? url : undefined;
 };
 
 const readableSize = (bytes: number): string => {
@@ -119,7 +136,7 @@ const fileTitle = (attachment: Attachment): string => {
   const details = [
     filename === text ? undefined : escapeMarkdownText(filename).replace(/[()]/g, "\\$&"),
     // The extension says what the file is; without one, the content type has to.
-    filename.includes(".") ? undefined : contentType,
+    !filename.includes(".") && MIME_TYPE.test(contentType ?? "") ? contentType : undefined,
     filesize && readableSize(filesize),
   ].filter(Boolean);
   return details.length > 0 ? ` (${details.join(", ")})` : "";
@@ -142,14 +159,19 @@ export const maskAttachments = (
   html: string,
 ): { html: string; restore: (text: string) => string } => {
   const references: string[] = [];
+  // Unguessable, so remote text cannot hold a token of its own.
+  const mark = crypto.randomUUID();
   const masked = html.replace(ELEMENT, (element) => {
     references.push(attachmentMarkdown(parseAttachment(element)));
-    return `\nA${references.length - 1}\n`;
+    return `\n${mark}:${references.length - 1};\n`;
   });
   return {
     html: masked,
     restore: (text) =>
-      text.replace(/[ \t]*A(\d+)[ \t]*/g, (_, index: string) => references[Number(index)]!),
+      text.replace(
+        new RegExp(`[ \\t]*${mark}:(\\d+);[ \\t]*`, "g"),
+        (_, index: string) => references[Number(index)]!,
+      ),
   };
 };
 
