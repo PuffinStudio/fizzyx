@@ -8,6 +8,7 @@ import {
 import { generateAdminProject } from "../use-cases/openapi-admin-service";
 import { syncAdminProject } from "../use-cases/openapi-admin-sync";
 import { ConfigRepo } from "../ports/config-repository";
+import { GeneratorRegistry } from "../ports/generator-registry";
 import {
   formatGeneratedDetails,
   formatGeneratedOutput,
@@ -18,8 +19,11 @@ import {
   formatGeneratorsHeader,
   formatNoGenerators,
   formatGeneratingClientMessage,
+  formatSchemaDiagnostics,
+  formatSchemaTargetsHeader,
+  formatSchemasSummary,
 } from "./openapi-output";
-import { withSpinner, logSuccess, logInfo } from "./ui";
+import { withSpinner, logSuccess, logInfo, logWarn } from "./ui";
 
 const handleGenerate = (config: {
   input: ReadonlyArray<string>;
@@ -31,6 +35,9 @@ const handleGenerate = (config: {
   posthook: Option.Option<string>;
   header: Option.Option<Record<string, string>>;
   stateManagement: Option.Option<string>;
+  schemas: Option.Option<string>;
+  schemasName: Option.Option<string>;
+  schemasResponses: boolean;
 }): Effect.Effect<void, any, any> =>
   Effect.gen(function* () {
     const allInputs = config.input.length > 0 ? (config.input as string[]) : undefined;
@@ -53,6 +60,10 @@ const handleGenerate = (config: {
             ? config.header.value
             : undefined,
         stateManagement: Option.getOrElse(config.stateManagement, () => undefined),
+        schemas: Option.getOrElse(config.schemas, () => undefined),
+        schemasName: Option.getOrElse(config.schemasName, () => undefined),
+        // An absent flag must not switch off what the config file switched on.
+        schemasResponses: config.schemasResponses ? true : undefined,
       }),
     );
 
@@ -61,6 +72,12 @@ const handleGenerate = (config: {
       yield* logInfo(
         formatGeneratedDetails(result.spec.endpoints.length, Object.keys(result.spec.types).length),
       );
+      if (result.schemas) {
+        yield* logInfo(formatSchemasSummary(result.schemas));
+        for (const line of formatSchemaDiagnostics(result.schemas.diagnostics)) {
+          yield* logWarn(line);
+        }
+      }
     }
   });
 
@@ -74,6 +91,11 @@ const handleList = (): Effect.Effect<void, any, any> =>
     yield* Console.log(formatGeneratorsHeader());
     for (const g of generators) {
       yield* Console.log(formatGeneratorItem(g.name, g.description));
+    }
+    const registry = yield* GeneratorRegistry;
+    yield* Console.log(formatSchemaTargetsHeader());
+    for (const target of registry.listSchemaTargets()) {
+      yield* Console.log(formatGeneratorItem(target.name, target.description));
     }
   });
 
@@ -200,6 +222,21 @@ const openapiGenerateCmd = Command.make(
       Flag.string("state-management").pipe(
         Flag.withDescription("State management integration (e.g. tanstack-query)"),
       ),
+    ),
+    schemas: Flag.optional(
+      Flag.string("schemas").pipe(
+        Flag.withDescription(
+          "Also generate validation schemas for request bodies and parameters (target: standalone)",
+        ),
+      ),
+    ),
+    schemasName: Flag.optional(
+      Flag.string("schemas-name").pipe(
+        Flag.withDescription("Schemas filename (default: schemas.ts)"),
+      ),
+    ),
+    schemasResponses: Flag.boolean("schemas-responses").pipe(
+      Flag.withDescription("With --schemas, also generate a schema for each success response"),
     ),
   },
   handleGenerate,

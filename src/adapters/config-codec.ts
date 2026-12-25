@@ -354,6 +354,9 @@ const formatOpenApiEntryForYaml = (entry: OpenApiGenConfig): YamlObject => {
   if (entry.shareRuntime !== undefined) result.shareRuntime = entry.shareRuntime;
   if (entry.headers !== undefined) result.headers = entry.headers as YamlValue;
   if (entry.stateManagement !== undefined) result.stateManagement = entry.stateManagement;
+  if (entry.schemas !== undefined) result.schemas = entry.schemas;
+  if (entry.schemasName !== undefined) result.schemasName = entry.schemasName;
+  if (entry.schemasResponses !== undefined) result.schemasResponses = entry.schemasResponses;
   return result;
 };
 
@@ -803,6 +806,9 @@ const parseOpenapiEntries = (raw: unknown): OpenApiGenConfig[] | undefined => {
       shareRuntime: obj.shareRuntime === true || undefined,
       headers: parseObjectHeaders(obj.headers),
       stateManagement,
+      schemas: stringValue(obj.schemas) || undefined,
+      schemasName: stringValue(obj.schemasName) || undefined,
+      schemasResponses: obj.schemasResponses === true || undefined,
     });
   }
   return entries.length > 0 ? entries : undefined;

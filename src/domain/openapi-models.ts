@@ -9,6 +9,10 @@ export interface OpenApiGenConfig {
   shareRuntime?: boolean;
   headers?: Record<string, string>;
   stateManagement?: string;
+  /** Schema target to generate validation schemas for. Absent: no schema file. */
+  schemas?: string;
+  schemasName?: string;
+  schemasResponses?: boolean;
 }
 
 export interface OpenApiProjectConfig {

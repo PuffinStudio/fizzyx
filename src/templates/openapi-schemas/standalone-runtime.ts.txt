@@ -1,0 +1,339 @@
+/** Keyword of the rule that failed, as the OpenAPI document spells it. */
+export type SchemaIssueCode =
+  | "type"
+  | "enum"
+  | "const"
+  | "minLength"
+  | "maxLength"
+  | "pattern"
+  | "format"
+  | "minimum"
+  | "maximum"
+  | "exclusiveMinimum"
+  | "exclusiveMaximum"
+  | "multipleOf"
+  | "minItems"
+  | "maxItems"
+  | "uniqueItems"
+  | "items"
+  | "required"
+  | "additionalProperties"
+  | "propertyNames"
+  | "minProperties"
+  | "maxProperties"
+  | "anyOf"
+  | "oneOf"
+  | "not"
+
+/**
+ * One rule a value broke. Build the text you show from `code` and `limit`;
+ * `message` is fixed English for logs.
+ */
+export interface SchemaIssue {
+  readonly code: SchemaIssueCode
+  /** Property names and array indexes from the root of the value to the failing part. */
+  readonly path: ReadonlyArray<string | number>
+  /** What the document allows: the bound, the pattern source, the listed values, the type. */
+  readonly limit?: unknown
+  readonly message: string
+}
+
+export type SchemaResult<T> =
+  | { readonly value: T; readonly issues?: undefined }
+  | { readonly issues: ReadonlyArray<SchemaIssue> }
+
+/** The rules of one value, in the document's own keywords. Plain data. */
+export interface SchemaNode {
+  readonly nullable?: boolean
+  readonly type?: string | ReadonlyArray<string>
+  readonly enum?: ReadonlyArray<unknown>
+  readonly const?: unknown
+  readonly minLength?: number
+  readonly maxLength?: number
+  readonly pattern?: RegExp
+  readonly format?: string
+  readonly minimum?: number
+  readonly maximum?: number
+  readonly exclusiveMinimum?: number
+  readonly exclusiveMaximum?: number
+  readonly multipleOf?: number
+  readonly items?: SchemaRef | false
+  readonly prefixItems?: ReadonlyArray<SchemaRef>
+  readonly minItems?: number
+  readonly maxItems?: number
+  readonly uniqueItems?: boolean
+  readonly properties?: { readonly [name: string]: SchemaRef }
+  readonly required?: ReadonlyArray<string>
+  readonly additionalProperties?: SchemaRef | false
+  readonly patternProperties?: ReadonlyArray<readonly [RegExp, SchemaRef]>
+  readonly propertyNames?: SchemaRef
+  readonly minProperties?: number
+  readonly maxProperties?: number
+  readonly allOf?: ReadonlyArray<SchemaRef>
+  readonly anyOf?: ReadonlyArray<SchemaRef>
+  readonly oneOf?: ReadonlyArray<SchemaRef>
+  readonly not?: SchemaRef
+  /** Property that selects the `anyOf`/`oneOf` branch a value is checked against. */
+  readonly discriminator?: string
+}
+
+/** A schema, or a function returning one where schemas refer to each other in a cycle. */
+export type SchemaRef = SchemaNode | (() => SchemaNode)
+
+/**
+ * A schema for values of type `T`. Implements Standard Schema v1 (https://standardschema.dev),
+ * so anything that accepts a Standard Schema accepts it; issues carry `code` and `limit`
+ * besides the `message` and `path` the interface requires.
+ */
+export interface Schema<T> extends SchemaNode {
+  readonly "~standard": {
+    readonly version: 1
+    readonly vendor: "fizzyx"
+    readonly validate: (value: unknown) => SchemaResult<T>
+    readonly types?: { readonly input: T; readonly output: T }
+  }
+}
+
+const hasOwn = (object: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(object, key)
+
+const isObject = (value: unknown): value is { [key: string]: unknown } =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+function typeOf(value: unknown): string {
+  if (value === null) return "null"
+  if (Array.isArray(value)) return "array"
+  if (typeof value === "number") return Number.isInteger(value) ? "integer" : "number"
+  return typeof value
+}
+
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length && a.every((item, index) => same(item, b[index]))
+  }
+  if (!isObject(a) || !isObject(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((key) => hasOwn(b, key) && same(a[key], b[key]))
+}
+
+function isDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  return day <= (month === 2 ? (leap ? 29 : 28) : month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31)
+}
+
+function isTime(hour: number, minute: number, second: number, offset: string): boolean {
+  const zone = /^[+-](\d\d):(\d\d)$/.exec(offset)
+  return hour < 24 && minute < 60 && second < 61 && (!zone || (Number(zone[1]) < 24 && Number(zone[2]) < 60))
+}
+
+const formats: { [name: string]: (value: string) => boolean } = {
+  date: (value) => {
+    const part = /^(\d{4})-(\d\d)-(\d\d)$/.exec(value)
+    return !!part && isDate(Number(part[1]), Number(part[2]), Number(part[3]))
+  },
+  time: (value) => {
+    const part = /^(\d\d):(\d\d):(\d\d)(?:\.\d+)?([Zz]|[+-]\d\d:\d\d)$/.exec(value)
+    return !!part && isTime(Number(part[1]), Number(part[2]), Number(part[3]), part[4] as string)
+  },
+  "date-time": (value) => {
+    const part = /^(\d{4})-(\d\d)-(\d\d)[Tt ](\d\d):(\d\d):(\d\d)(?:\.\d+)?([Zz]|[+-]\d\d:\d\d)$/.exec(value)
+    return (
+      !!part &&
+      isDate(Number(part[1]), Number(part[2]), Number(part[3])) &&
+      isTime(Number(part[4]), Number(part[5]), Number(part[6]), part[7] as string)
+    )
+  },
+  uuid: (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value),
+}
+
+/**
+ * Adds or replaces the check for a `format`. Formats without a check are not enforced:
+ * the generator lists them when it runs. Call this once at startup, before validating.
+ */
+export function registerFormat(name: string, test: (value: string) => boolean): void {
+  formats[name] = test
+}
+
+function check(ref: SchemaRef, value: unknown, path: Array<string | number>, out: SchemaIssue[]): void {
+  const node = typeof ref === "function" ? ref() : ref
+  if (value === null && node.nullable) return
+
+  const fail = (code: SchemaIssueCode, limit?: unknown): void => {
+    const shown = typeof limit === "string" ? limit : JSON.stringify(limit)
+    out.push({ code, path: path.slice(), limit, message: limit === undefined ? code : `${code}: ${shown}` })
+  }
+  const issuesOf = (sub: SchemaRef, subject: unknown): SchemaIssue[] => {
+    const found: SchemaIssue[] = []
+    check(sub, subject, path, found)
+    return found
+  }
+  const at = (key: string | number, sub: SchemaRef | false, subject: unknown, code: SchemaIssueCode): void => {
+    path.push(key)
+    if (sub === false) fail(code)
+    else check(sub, subject, path, out)
+    path.pop()
+  }
+
+  if (node.type !== undefined) {
+    const actual = typeOf(value)
+    const allowed = typeof node.type === "string" ? [node.type] : node.type
+    if (!allowed.includes(actual) && !(actual === "integer" && allowed.includes("number"))) {
+      return fail("type", node.type)
+    }
+  }
+  if (typeof value === "number" && !Number.isFinite(value)) return fail("type", node.type ?? "number")
+  if (node.enum && !node.enum.some((allowed) => same(allowed, value))) fail("enum", node.enum)
+  if (hasOwn(node, "const") && !same(node.const, value)) fail("const", node.const)
+
+  if (typeof value === "string") {
+    if (node.minLength !== undefined && value.length < node.minLength) fail("minLength", node.minLength)
+    if (node.maxLength !== undefined && value.length > node.maxLength) fail("maxLength", node.maxLength)
+    if (node.pattern && !node.pattern.test(value)) fail("pattern", node.pattern.source)
+    const format = node.format === undefined ? undefined : formats[node.format]
+    if (format && !format(value)) fail("format", node.format)
+  } else if (typeof value === "number") {
+    if (node.minimum !== undefined && value < node.minimum) fail("minimum", node.minimum)
+    if (node.maximum !== undefined && value > node.maximum) fail("maximum", node.maximum)
+    if (node.exclusiveMinimum !== undefined && value <= node.exclusiveMinimum) {
+      fail("exclusiveMinimum", node.exclusiveMinimum)
+    }
+    if (node.exclusiveMaximum !== undefined && value >= node.exclusiveMaximum) {
+      fail("exclusiveMaximum", node.exclusiveMaximum)
+    }
+    if (node.multipleOf !== undefined) {
+      const ratio = value / node.multipleOf
+      if (Math.abs(ratio - Math.round(ratio)) > 1e-9) fail("multipleOf", node.multipleOf)
+    }
+  } else if (Array.isArray(value)) {
+    if (node.minItems !== undefined && value.length < node.minItems) fail("minItems", node.minItems)
+    if (node.maxItems !== undefined && value.length > node.maxItems) fail("maxItems", node.maxItems)
+    const prefix = node.prefixItems ?? []
+    value.forEach((item, index) => {
+      const sub = index < prefix.length ? prefix[index] : node.items
+      if (sub !== undefined) at(index, sub, item, "items")
+      if (node.uniqueItems && value.findIndex((other) => same(other, item)) !== index) {
+        path.push(index)
+        fail("uniqueItems")
+        path.pop()
+      }
+    })
+  } else if (isObject(value)) {
+    // A property set to `undefined` is not sent, so it counts as absent.
+    const keys = Object.keys(value).filter((key) => value[key] !== undefined)
+    if (node.minProperties !== undefined && keys.length < node.minProperties) {
+      fail("minProperties", node.minProperties)
+    }
+    if (node.maxProperties !== undefined && keys.length > node.maxProperties) {
+      fail("maxProperties", node.maxProperties)
+    }
+    for (const key of node.required ?? []) {
+      if (!hasOwn(value, key) || value[key] === undefined) {
+        path.push(key)
+        fail("required")
+        path.pop()
+      }
+    }
+    for (const key of keys) {
+      let known = false
+      const property = node.properties && hasOwn(node.properties, key) ? node.properties[key] : undefined
+      if (property !== undefined) {
+        known = true
+        at(key, property, value[key], "additionalProperties")
+      }
+      for (const [pattern, sub] of node.patternProperties ?? []) {
+        if (pattern.test(key)) {
+          known = true
+          at(key, sub, value[key], "additionalProperties")
+        }
+      }
+      if (!known && node.additionalProperties !== undefined) {
+        at(key, node.additionalProperties, value[key], "additionalProperties")
+      }
+      if (node.propertyNames !== undefined && issuesOf(node.propertyNames, key).length > 0) {
+        path.push(key)
+        fail("propertyNames")
+        path.pop()
+      }
+    }
+  }
+
+  for (const sub of node.allOf ?? []) check(sub, value, path, out)
+  if (node.not !== undefined && issuesOf(node.not, value).length === 0) fail("not")
+
+  const union = (branches: ReadonlyArray<SchemaRef>, code: "anyOf" | "oneOf"): void => {
+    const results = branches.map((branch) => issuesOf(branch, value))
+    const passed = results.filter((issues) => issues.length === 0).length
+    if (code === "anyOf" ? passed > 0 : passed === 1) return
+    if (passed > 1) return fail(code, passed)
+
+    // No branch accepts the value. Report against the branch it was meant for, so the
+    // issues point at the parts to correct rather than at the union as a whole.
+    const depth = path.length
+    const wrongType = results.map((issues) =>
+      issues.find((issue) => issue.code === "type" && issue.path.length === depth),
+    )
+    if (wrongType.every((issue) => issue !== undefined)) {
+      const expected = [...new Set(wrongType.flatMap((issue) => issue?.limit as string | string[]))]
+      return fail("type", expected.length === 1 ? expected[0] : expected)
+    }
+    const key = node.discriminator
+    if (key !== undefined) {
+      const onKey = results.map((issues) =>
+        issues.filter((issue) => issue.path.length === depth + 1 && issue.path[depth] === key),
+      )
+      const selected = results.filter((_, index) => (onKey[index] as SchemaIssue[]).length === 0)
+      if (selected.length === 0) {
+        const first = onKey.flat()
+        path.push(key)
+        if (first.every((issue) => issue.code === "required")) fail("required")
+        else if (first.every((issue) => issue.code === "type")) fail("type", (first[0] as SchemaIssue).limit)
+        else {
+          fail(
+            "enum",
+            first.flatMap((issue) =>
+              issue.code === "enum" ? (issue.limit as unknown[]) : issue.code === "const" ? [issue.limit] : [],
+            ),
+          )
+        }
+        path.pop()
+        return
+      }
+      if (selected.length === 1) {
+        out.push(...(selected[0] as SchemaIssue[]))
+        return
+      }
+    }
+    const near = results.filter((_, index) => wrongType[index] === undefined)
+    if (near.length === 1) out.push(...(near[0] as SchemaIssue[]))
+    else fail(code)
+  }
+  if (node.anyOf) union(node.anyOf, "anyOf")
+  if (node.oneOf) union(node.oneOf, "oneOf")
+}
+
+/*#__NO_SIDE_EFFECTS__*/
+function schema<T>(node: SchemaNode): Schema<T> {
+  const self: Schema<T> = {
+    ...node,
+    "~standard": {
+      version: 1,
+      vendor: "fizzyx",
+      validate: (value) => {
+        const issues: SchemaIssue[] = []
+        check(self, value, [], issues)
+        return issues.length > 0 ? { issues } : { value: value as T }
+      },
+    },
+  }
+  return self
+}
+
+/**
+ * Checks a value against a schema. Returns `{ value }` typed as the schema's type when every
+ * rule holds, otherwise `{ issues }` with one entry per broken rule. Never throws for a value.
+ */
+export function validate<T>(target: Schema<T>, value: unknown): SchemaResult<T> {
+  return target["~standard"].validate(value)
+}
