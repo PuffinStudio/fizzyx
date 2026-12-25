@@ -24,8 +24,11 @@ import type {
   OpenApiGenConfig,
   OpenApiProjectConfig,
 } from "../domain/openapi-models";
+import type { SchemaDiagnostic, SchemaTargetPackage } from "../domain/openapi-schema-models";
 import { EFFECT_GENERATOR_DEFAULTS } from "../adapters/codegen-effect";
 import { generateIndexFile, planOpenApiArtifacts } from "./openapi-artifact-plan";
+import { parseSpec } from "./openapi-parser";
+import { buildSchemaModel } from "./openapi-schema-model";
 
 const configFileExists = (): boolean => existsSync(CONFIG_FILE) || existsSync(LEGACY_CONFIG_FILE);
 
@@ -51,6 +54,21 @@ export interface GenerateInput {
   posthook?: string;
   headers?: Record<string, string>;
   stateManagement?: string;
+  /** Schema target. Absent: no schema file, and the other files are what they always were. */
+  schemas?: string;
+  schemasName?: string;
+  schemasResponses?: boolean;
+}
+
+export interface GeneratedSchemas {
+  target: string;
+  file: string;
+  /** Packages the schema file imports; the consuming project installs them. */
+  packages: ReadonlyArray<SchemaTargetPackage>;
+  /** Number of exports by kind: `body`, `query`, `path`, `response`, `component`. */
+  exports: Record<string, number>;
+  /** Every rule of the document the schema file does not enforce, and why. */
+  diagnostics: SchemaDiagnostic[];
 }
 
 export interface GenerateResult {
@@ -58,7 +76,10 @@ export interface GenerateResult {
   spec: ParsedSpec;
   outputDir: string;
   posthook?: string;
+  schemas?: GeneratedSchemas;
 }
+
+const DEFAULT_SCHEMAS_NAME = "schemas.ts";
 
 export interface GenerateManyResult {
   results: GenerateResult[];
@@ -88,7 +109,20 @@ export const generate = (
   Effect.gen(function* () {
     const generatorRegistry = yield* GeneratorRegistry;
     const loader = generatorRegistry.getLoader(input.input);
-    const spec = yield* loader.load(input.input, input.headers);
+    // Schemas are built from the document as written; the parsed spec has lost its rules.
+    const document = input.schemas
+      ? yield* loader.loadDocument(input.input, input.headers)
+      : undefined;
+    const spec = document
+      ? yield* Effect.tryPromise({
+          try: () => parseSpec(document),
+          catch: (cause) =>
+            new SpecParseError({
+              message: `cannot process spec: ${cause instanceof Error ? cause.message : String(cause)}`,
+              cause,
+            }),
+        })
+      : yield* loader.load(input.input, input.headers);
 
     const availableClients = generatorRegistry.listGenerators().map((g) => g.name);
     const generator = yield* generatorRegistry.getGenerator(input.client).pipe(
@@ -150,7 +184,56 @@ export const generate = (
 
     files.push(generateIndexFile(artifactPlan, extensionExports));
 
-    return { files, spec, outputDir: input.output, posthook: input.posthook };
+    let schemas: GeneratedSchemas | undefined;
+    if (input.schemas && document) {
+      const targetName = input.schemas;
+      const target = yield* generatorRegistry
+        .getSchemaTarget(targetName)
+        .pipe(
+          Effect.mapError(
+            (cause) => new CodegenError({ message: cause.message, target: targetName }),
+          ),
+        );
+      const schemasName = input.schemasName ?? DEFAULT_SCHEMAS_NAME;
+      if (files.some((file) => file.path === schemasName)) {
+        return yield* Effect.fail(
+          new CodegenError({
+            message: `schemas file ${schemasName} would overwrite another generated file; choose another --schemas-name`,
+            target: targetName,
+          }),
+        );
+      }
+      const typesImportPath = artifactPlan.hasTypes ? artifactPlan.typesImportPath : undefined;
+      const model = buildSchemaModel(document, spec, {
+        responses: input.schemasResponses === true,
+        hasTypesFile: typesImportPath !== undefined,
+        checkedFormats: target.checkedFormats,
+        reservedNames: target.reservedNames,
+      });
+      files.push(
+        ...target.render(model, {
+          schemasName,
+          apiImportPath: artifactPlan.apiImportPath,
+          typesImportPath,
+        }),
+      );
+      const { operations } = model;
+      schemas = {
+        target: target.name,
+        file: schemasName,
+        packages: target.packages,
+        exports: {
+          body: operations.filter((operation) => operation.body).length,
+          query: operations.filter((operation) => operation.query).length,
+          path: operations.filter((operation) => operation.pathParams).length,
+          response: operations.filter((operation) => operation.response).length,
+          component: Object.keys(model.components).length,
+        },
+        diagnostics: model.diagnostics,
+      };
+    }
+
+    return { files, spec, outputDir: input.output, posthook: input.posthook, schemas };
   });
 
 function dedupeRuntimeFiles(
@@ -276,6 +359,9 @@ export interface GenerateCliInput {
   posthook?: string;
   headers?: Record<string, string>;
   stateManagement?: string;
+  schemas?: string;
+  schemasName?: string;
+  schemasResponses?: boolean;
 }
 
 export const generateFromCli = (cli: GenerateCliInput) =>
@@ -339,6 +425,9 @@ function resolveConfigs(cli: GenerateCliInput) {
           posthook: cli.posthook,
           headers: cli.headers ?? first?.headers,
           stateManagement: cli.stateManagement ?? first?.stateManagement,
+          schemas: cli.schemas ?? first?.schemas,
+          schemasName: cli.schemasName ?? first?.schemasName,
+          schemasResponses: cli.schemasResponses ?? first?.schemasResponses,
         } satisfies GenerateInput;
       });
     }
@@ -364,6 +453,9 @@ function resolveConfigs(cli: GenerateCliInput) {
         posthook: cfg.posthook ?? globalPosthook,
         headers: cfg.headers,
         stateManagement: cfg.stateManagement,
+        schemas: cli.schemas ?? cfg.schemas,
+        schemasName: cli.schemasName ?? cfg.schemasName,
+        schemasResponses: cli.schemasResponses ?? cfg.schemasResponses,
       } satisfies GenerateInput;
     });
   });

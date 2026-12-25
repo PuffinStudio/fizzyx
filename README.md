@@ -312,6 +312,9 @@ Options:
 | `--api-name <name>`        | API filename (default: `api.ts`)                        |
 | `--types-name <name>`      | Types filename (default: `types.ts`, `false` to inline) |
 | `--runtime-name <name>`    | Runtime filename (default: `wx-request.ts`)             |
+| `--schemas <target>`       | Also generate validation schemas (`standalone`)         |
+| `--schemas-name <name>`    | Schemas filename (default: `schemas.ts`)                |
+| `--schemas-responses`      | With `--schemas`, also cover success responses          |
 | `--run <script\|cmd>`      | npm script or shell command after generation            |
 
 If `--input`/`--output`/`--client` are omitted, values from `.fizzyx.yaml` `openapi[0]` are used.
@@ -327,6 +330,79 @@ src/api/
   ├── types.ts        # named interfaces / enums / aliases
   └── api.ts          # tree-shakeable export functions + param types
 ```
+
+### Validation Schemas
+
+`--schemas standalone` adds one more file holding the rules the OpenAPI document states for
+each request — lengths, patterns, value lists, bounds, required fields — so an app can check a
+form before it sends anything. Without the flag the output is exactly what it was.
+
+```sh
+fizzyx openapi generate -i ./openapi.json -o ./src/api -c fetch --schemas standalone
+```
+
+```
+src/api/
+  ├── http-request.ts
+  ├── types.ts
+  ├── api.ts
+  └── schemas.ts      # one export per schema + the validator they run on
+```
+
+Every request function has its schemas under its own name plus a suffix, so nothing has to be
+looked up:
+
+| Request function `createPet` in `api.ts` | Export in `schemas.ts`                      |
+| ---------------------------------------- | ------------------------------------------- |
+| JSON request body                        | `createPetBody`                             |
+| Query parameters                         | `createPetQueryParams`                      |
+| Path parameters                          | `createPetPathParams`                       |
+| Success response                         | `createPetResponse` (`--schemas-responses`) |
+| Named component `Pet`                    | `petSchema`                                 |
+
+```ts
+import { createPet } from "./api/api";
+import { createPetBody, validate } from "./api/schemas";
+
+const result = validate(createPetBody, form);
+if (result.issues) {
+  // [{ code: "maxLength", path: ["name"], limit: 40, message: "..." },
+  //  { code: "required", path: ["owner", "phone"], message: "..." }]
+  showErrors(result.issues);
+} else {
+  await createPet(result.value); // typed as the body type `createPet` takes
+}
+```
+
+- An issue names the rule in the document's own keyword (`code`), where it failed (`path`) and
+  what the document allows (`limit`). Build the text you show from those; `message` is fixed
+  English for logs.
+- Each schema also implements [Standard Schema](https://standardschema.dev) v1, so form
+  libraries that accept one take it directly.
+- The file needs no package. Schemas are plain data and each export is marked pure, so a
+  bundle carries only the schemas it imports plus a validator of about 2 KB gzipped. It never
+  uses `eval` or `new Function`. It is not re-exported from `index.ts`; import it by path.
+- Schemas are stricter than the types only where the document is. Values are checked, never
+  changed: `default` is not applied and nothing is coerced, so validate query and path values
+  in the types the request function takes.
+
+Generation reports what it could not carry over, with the place in the document, and never
+drops a rule silently:
+
+- **Formats.** `date`, `date-time`, `time` and `uuid` are checked. Any other format is kept in
+  the schema and listed in the output; it starts to be enforced once the app registers a check:
+  `registerFormat("currency", (value) => /^[A-Z]{3}$/.test(value))`.
+- **Patterns.** Each pattern is compiled during generation. One that does not compile, or that
+  uses syntax missing from a supported runtime (lookbehind, inline modifiers), is reported and
+  left out. The `u` flag is set only for patterns that need it, and lengths count UTF-16 units,
+  the same on Hermes, the mini program runtimes and browsers.
+- **Keywords** outside the supported set (`if`/`then`/`else`, `contains`, `dependentRequired`,
+  `unevaluatedProperties`, …) are reported; the other rules of that schema still hold.
+- **Not covered:** header and cookie parameters, and multipart or other non-JSON bodies.
+
+The same options can live in `.fizzyx.yaml` as `schemas`, `schemasName` and `schemasResponses`.
+Why the output is dependency-free, what was measured, and how to add another target:
+[`docs/openapi-schemas.md`](./docs/openapi-schemas.md).
 
 ### Admin App
 

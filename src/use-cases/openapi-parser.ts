@@ -16,7 +16,7 @@ import type {
   QueryParam,
 } from "../domain/openapi-models";
 
-type SchemaNameResolver = (name: string) => string;
+export type SchemaNameResolver = (name: string) => string;
 
 export async function parseSpec(doc: Record<string, unknown>): Promise<ParsedSpec> {
   const info = doc.info as Record<string, unknown> | undefined;
@@ -367,12 +367,12 @@ function parseSecuritySchemes(doc: Record<string, unknown>): ParsedSecuritySchem
   });
 }
 
-function extractRawSchemas(doc: Record<string, unknown>): Record<string, unknown> {
+export function extractRawSchemas(doc: Record<string, unknown>): Record<string, unknown> {
   const components = doc.components as Record<string, unknown> | undefined;
   return (components?.schemas as Record<string, unknown> | undefined) ?? {};
 }
 
-function buildSchemaNameResolver(schemas: Record<string, unknown>): SchemaNameResolver {
+export function buildSchemaNameResolver(schemas: Record<string, unknown>): SchemaNameResolver {
   const used = new Set<string>();
   const map = new Map<string, string>();
 
@@ -737,7 +737,7 @@ function parseSchema(
   };
 }
 
-function maybeUnwrapEnvelope(schema: Record<string, unknown>): Record<string, unknown> {
+export function maybeUnwrapEnvelope(schema: Record<string, unknown>): Record<string, unknown> {
   if (schema.type !== "object") return schema;
   const props = schema.properties as Record<string, unknown> | undefined;
   if (!props) return schema;

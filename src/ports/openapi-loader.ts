@@ -7,4 +7,9 @@ export interface OpenApiLoader {
     input: string,
     headers?: Record<string, string>,
   ) => Effect.Effect<ParsedSpec, SpecLoadError | SpecParseError>;
+  /** The document as written, before `$ref`s are followed and constraints are dropped. */
+  loadDocument: (
+    input: string,
+    headers?: Record<string, string>,
+  ) => Effect.Effect<Record<string, unknown>, SpecLoadError | SpecParseError>;
 }
