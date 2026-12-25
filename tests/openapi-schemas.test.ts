@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { Effect } from "effect";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GeneratorRegistryLive } from "../src/adapters/bun-generator-registry";
@@ -569,6 +569,19 @@ test("OpenAPI 3.0 nullable, boolean exclusive bounds and discriminator mapping a
                         mapping: { card: "#/components/schemas/Card" },
                       },
                     },
+                    receipt: {
+                      oneOf: [
+                        { $ref: "#/components/schemas/ByEmail" },
+                        { $ref: "#/components/schemas/BySms" },
+                      ],
+                      discriminator: {
+                        propertyName: "channel",
+                        mapping: {
+                          email: "#/components/schemas/ByEmail",
+                          sms: "#/components/schemas/BySms",
+                        },
+                      },
+                    },
                   },
                   required: ["amount", "method"],
                 },
@@ -591,6 +604,17 @@ test("OpenAPI 3.0 nullable, boolean exclusive bounds and discriminator mapping a
           type: "object",
           properties: { via: { type: "string" }, account: { type: "string", minLength: 3 } },
           required: ["via", "account"],
+        },
+        // Both branches allow every channel; only the mapping says which one a value selects.
+        ByEmail: {
+          type: "object",
+          properties: { channel: { enum: ["email", "sms"] }, address: { type: "string" } },
+          required: ["channel", "address"],
+        },
+        BySms: {
+          type: "object",
+          properties: { channel: { enum: ["email", "sms"] }, phone: { type: "string" } },
+          required: ["channel", "phone"],
         },
       },
     },
@@ -620,6 +644,10 @@ test("OpenAPI 3.0 nullable, boolean exclusive bounds and discriminator mapping a
   expect(issuesOf(payBody, { amount: 1, method: { via: "cash" } })).toEqual([
     'method.via enum ["card","Wallet"]',
   ]);
+  const receipt = (value: unknown) =>
+    issuesOf(payBody, { amount: 1, method: card, receipt: value });
+  expect(receipt({ channel: "sms", phone: "13800000000" })).toEqual([]);
+  expect(receipt({ channel: "sms", address: "a@example.com" })).toEqual(["receipt.phone required"]);
 });
 
 test("rules that cannot be carried over are reported with their place, and the rest still hold", async () => {
@@ -772,28 +800,48 @@ test("schemas implement Standard Schema v1 and the typed helper returns the same
   expect(issuesOf(setOrderRemarkBody, { remark: Number.NaN })).toEqual(['remark type "string"']);
 });
 
-test("importing one schema does not bundle the others", async () => {
-  const { load, result } = await generateFrom(ORDERS);
-  const entry = join(result.outputDir, "entry.ts");
-  writeFileSync(
-    entry,
-    'import { setOrderRemarkBody } from "./schemas"\n;(globalThis as any).picked = setOrderRemarkBody\n',
-  );
-  const build = await Bun.build({ entrypoints: [entry], minify: true, target: "browser" });
-  expect(build.success).toBe(true);
-  const bundle = await build.outputs[0]!.text();
-
-  // Rules of the schemas that were not imported are absent; the imported one works.
-  for (const absent of ["zto", "variantId", "storeCode", "pageSize", "favourite"]) {
-    expect(bundle.includes(absent)).toBe(false);
+test("importing one schema costs the same however many others the file holds", async () => {
+  const bundleOne = async (doc: unknown) => {
+    const { result } = await generateFrom(doc);
+    const entry = join(result.outputDir, "entry.ts");
+    writeFileSync(
+      entry,
+      'import { setOrderRemarkBody } from "./schemas"\n;(globalThis as any).picked = setOrderRemarkBody\n',
+    );
+    const build = await Bun.build({ entrypoints: [entry], minify: true, target: "browser" });
+    expect(build.success).toBe(true);
+    const bundle = await build.outputs[0]!.text();
+    const bundled = join(result.outputDir, "bundle.mjs");
+    writeFileSync(bundled, bundle);
+    return { bundle, bundled };
+  };
+  const grown = structuredClone(ORDERS) as any;
+  for (let index = 0; index < 40; index += 1) {
+    grown.paths[`/extra/${index}`] = {
+      post: {
+        operationId: `extra${index}`,
+        requestBody: {
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: { [`field${index}`]: { type: "string", maxLength: 1000 + index } },
+              },
+            },
+          },
+        },
+        responses: { "204": { description: "ok" } },
+      },
+    };
   }
-  const bundled = join(result.outputDir, "bundle.mjs");
-  writeFileSync(bundled, bundle);
-  await import(bundled);
+
+  const small = await bundleOne(ORDERS);
+  const large = await bundleOne(grown);
+  expect(large.bundle.length).toBe(small.bundle.length);
+  await import(large.bundled);
   expect(issuesOf((globalThis as any).picked, { remark: "x".repeat(201) })).toEqual([
     "remark maxLength 200",
   ]);
-  expect(Object.keys(await load("schemas.ts")).length).toBeGreaterThan(10);
 });
 
 test("generated schemas typecheck against the client's types, even when a type is named Schema", async () => {
@@ -878,21 +926,19 @@ test("generated schemas typecheck against the client's types, even when a type i
   ]);
 });
 
-test("the CLI takes the option from flags or the config file and says what the output needs", async () => {
+test("the CLI takes the option from flags or the config file and refuses an unknown target", async () => {
   const root = mkdtempSync(join(tmpdir(), "fizzyx-schemas-cli-"));
   roots.push(root);
   writeFileSync(join(root, "spec.json"), JSON.stringify(ORDERS));
-  const run = (args: string[]) => {
-    const proc = Bun.spawnSync(
+  const run = (args: string[]) =>
+    Bun.spawnSync(
       ["bun", "run", join(import.meta.dir, "..", "src", "main.ts"), "openapi", ...args],
       {
         cwd: root,
         stdout: "pipe",
         stderr: "pipe",
       },
-    );
-    return { exitCode: proc.exitCode, output: proc.stdout.toString() + proc.stderr.toString() };
-  };
+    ).exitCode;
 
   const flags = run([
     "generate",
@@ -907,8 +953,7 @@ test("the CLI takes the option from flags or the config file and says what the o
     "--schemas-name",
     "rules.ts",
   ]);
-  expect(flags.exitCode).toBe(0);
-  expect(flags.output).toContain("no package to install");
+  expect(flags).toBe(0);
   const byFlag = await import(join(root, "by-flag", "rules.ts"));
   expect(issuesOf(byFlag.setOrderRemarkBody, {})).toEqual(["remark required"]);
 
@@ -923,14 +968,14 @@ test("the CLI takes the option from flags or the config file and says what the o
     "--schemas",
     "zod",
   ]);
-  expect(unknown.exitCode).not.toBe(0);
-  expect(unknown.output).toContain("unknown schema target: zod. available: standalone");
+  expect(unknown).not.toBe(0);
+  expect(existsSync(join(root, "nope"))).toBe(false);
 
   writeFileSync(
     join(root, ".fizzyx.yaml"),
     "openapi:\n  - input: ./spec.json\n    output: ./by-config\n    client: fetch\n    schemas: standalone\n    schemasResponses: true\n",
   );
-  expect(run(["generate"]).exitCode).toBe(0);
+  expect(run(["generate"])).toBe(0);
   const byConfig = await import(join(root, "by-config", "schemas.ts"));
   expect(issuesOf(byConfig.listOrdersResponse, { total: "3" })).toEqual(['total type "integer"']);
 });

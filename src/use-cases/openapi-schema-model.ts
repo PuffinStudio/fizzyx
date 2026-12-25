@@ -426,18 +426,15 @@ export function buildSchemaModel(
       branches = branches.map((branch, index) => {
         const raw = kept[index];
         const shape = derefSchema(raw);
-        if (
-          shape &&
-          isRecord(shape.properties) &&
-          pinnedValues(shape.properties[stated]) !== undefined
-        ) {
-          return branch;
-        }
+        const listed =
+          shape && isRecord(shape.properties) ? pinnedValues(shape.properties[stated]) : undefined;
         const ref = isRecord(raw) && typeof raw.$ref === "string" ? raw.$ref : undefined;
-        if (!ref) return branch;
+        if (listed?.length === 1 || !ref) return branch;
         const mapped = Object.entries(mapping)
           .filter(([, target]) => target === ref || target === ref.split("/").pop())
           .map(([value]) => value);
+        // Without a mapping entry the value is the schema's name, unless the branch says otherwise.
+        if (mapped.length === 0 && listed) return branch;
         const values = mapped.length > 0 ? mapped : [ref.split("/").pop() ?? ""];
         return {
           allOf: [

@@ -51,17 +51,18 @@ Why:
   The standalone validator uses neither. Zod probes `new Function` once (caught, falls back);
   ArkType and TypeBox's compiler generate code and need their interpreted modes.
 
-The cost: fizzyx owns a validator. It is kept honest by a differential test against Ajv
-(draft 2020-12) over every request schema of the real documents — 40,275 generated cases for
-the console document, 12,587 for the app document, no disagreement — and by the tests in
-`tests/openapi-schemas.test.ts`, which run generated output.
+The cost: fizzyx owns a validator. Its guard in the repository is
+`tests/openapi-schemas.test.ts`, which runs generated output. On 2026-12-25 it was also
+compared once against Ajv 8 (draft 2020-12) over every request schema of two real documents:
+40,275 generated cases for the console document and 12,587 for the app document, with no
+disagreement. That comparison was a one-off script and is not part of the test suite.
 
 **Rejected:**
 
 - **Zod 4 / `zod/mini`.** Healthiest ecosystem by far, structured issues, Standard Schema. But
-  4.5 times the standalone size in the small case, and `zod/mini`'s calls are not marked
-  pure: unless the generator annotates every nested call, a bundle that imports one schema
-  keeps all of them (194 KB with esbuild, 282 KB with rolldown in the same measurement).
+  4.5 times the standalone size in the small case. Its calls are also not marked pure, so
+  the generator would have to annotate every nested call: without that, rolldown (the mobile
+  app's bundler) kept all 400 schemas for one import, 282 KB against Valibot's 8.5 KB.
 - **Valibot.** The closest alternative and the natural second target: small, marked pure,
   Standard Schema, actively released. It loses on issue detail for custom rules, on reporting
   a failed union at the union instead of the field, and on adding a dependency to gain 3 KB.
@@ -74,8 +75,8 @@ Versions and download figures were read from the npm registry on 2026-12-25.
 ## Shape of the output
 
 - One named `export const` per schema, each a single `/*#__PURE__*/ schema({...})` call. No
-  other top-level statement has an effect, so unused schemas are removed by esbuild, rolldown
-  and rollup alike.
+  other top-level statement has an effect, so unused schemas are removed; measured with
+  esbuild, rolldown and Bun's bundler.
 - Names come from the request function: `<fn>Body`, `<fn>QueryParams`, `<fn>PathParams`,
   `<fn>Response`; a named component `Pet` is `petSchema`. They depend only on the document, so
   they are the same on every run.
@@ -107,6 +108,9 @@ Generation prints each of these with a JSON pointer into the document and still 
 
 Header and cookie parameters are not covered: the generated request functions do not take
 them. `default` is not applied and no value is coerced.
+
+With `--types-name false` the client declares no named types, so a schema whose type would
+be a named one is declared as `Schema<unknown>`. The rules are the same.
 
 ## Adding a target
 
